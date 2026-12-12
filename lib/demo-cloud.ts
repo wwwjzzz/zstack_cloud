@@ -4,6 +4,7 @@ import { DEMO_ACCOUNT_UUID, DEMO_SESSION } from "./demo-user.ts";
 const DEMO_CPU = 8;
 const DEMO_MEMORY = 16 * 1024 ** 3;
 const DEMO_DISK = 200 * 1024 ** 3;
+const DEMO_CEPH = 100 * 1024 ** 3;
 
 type DemoVm = {
   uuid: string;
@@ -21,8 +22,21 @@ type DemoVm = {
   allVolumes: { type: string; size: number }[];
 };
 
+type DemoVolume = {
+  uuid: string;
+  name: string;
+  description: string;
+  size: number;
+  type: "Data";
+  state: string;
+  status: string;
+  primaryStorageUuid: string;
+  createDate: number;
+};
+
 type DemoState = {
   vms: Map<string, DemoVm>;
+  volumes: Map<string, DemoVolume>;
   nextIp: number;
 };
 
@@ -80,6 +94,15 @@ const networks = [
   },
 ];
 
+const clusters = [
+  { uuid: "f".repeat(32), name: "postgresql-main", engine: "postgresql" },
+  { uuid: "2".repeat(32), name: "clickhouse-main", engine: "clickhouse" },
+];
+
+const cephPools = [
+  { uuid: "3".repeat(32), name: "ceph-data", type: "Ceph", state: "Enabled" },
+];
+
 const disks = [
   {
     uuid: "1".repeat(32),
@@ -92,7 +115,10 @@ const disks = [
 function state(): DemoState {
   const globalStore = globalThis as typeof globalThis & { __zstackDemo?: DemoState };
   if (!globalStore.__zstackDemo) {
-    globalStore.__zstackDemo = { vms: new Map(), nextIp: 10 };
+    globalStore.__zstackDemo = { vms: new Map(), volumes: new Map(), nextIp: 10 };
+  }
+  if (!globalStore.__zstackDemo.volumes) {
+    globalStore.__zstackDemo.volumes = new Map();
   }
   return globalStore.__zstackDemo;
 }
@@ -103,6 +129,7 @@ function usedResources() {
     cpu: vms.reduce((sum, vm) => sum + vm.cpuNum, 0),
     memory: vms.reduce((sum, vm) => sum + vm.memorySize, 0),
     disk: vms.reduce((sum, vm) => sum + (vm.rootDiskSize ?? 0) + (vm.dataDiskSize ?? 0), 0),
+    ceph: [...state().volumes.values()].reduce((sum, volume) => sum + volume.size, 0),
   };
 }
 
@@ -142,6 +169,41 @@ export function handleDemo(
   if (method === "GET" && pathname === "/disk-offerings") {
     return { status: 200, payload: { inventories: disks } };
   }
+  if (method === "GET" && pathname === "/database-clusters") {
+    return { status: 200, payload: { inventories: clusters } };
+  }
+  if (method === "GET" && pathname === "/primary-storage") {
+    return { status: 200, payload: { inventories: cephPools } };
+  }
+  if (method === "GET" && pathname === "/volumes") {
+    return { status: 200, payload: { inventories: [...state().volumes.values()] } };
+  }
+  if (method === "POST" && pathname === "/volumes/data") {
+    const params = (record.params ?? {}) as {
+      name?: string;
+      description?: string;
+      diskSize?: number;
+      primaryStorageUuid?: string;
+    };
+    const size = params.diskSize ?? 0;
+    const used = usedResources();
+    if (used.ceph + size > DEMO_CEPH) {
+      return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота Ceph" } } };
+    }
+    const volume: DemoVolume = {
+      uuid: randomBytes(16).toString("hex"),
+      name: params.name ?? "database",
+      description: params.description ?? "",
+      size,
+      type: "Data",
+      state: "Enabled",
+      status: "Ready",
+      primaryStorageUuid: params.primaryStorageUuid ?? cephPools[0].uuid,
+      createDate: Date.now(),
+    };
+    state().volumes.set(volume.uuid, volume);
+    return { status: 200, payload: { inventory: volume } };
+  }
   if (method === "GET" && /^\/accounts\/quota\/[0-9a-f]{32}\/usages$/.test(pathname)) {
     const used = usedResources();
     return {
@@ -151,6 +213,7 @@ export function handleDemo(
           { name: "vm.cpuNum", total: DEMO_CPU, used: used.cpu },
           { name: "vm.memorySize", total: DEMO_MEMORY, used: used.memory },
           { name: "volume.capacity", total: DEMO_DISK, used: used.disk },
+          { name: "ceph.capacity", total: DEMO_CEPH, used: used.ceph },
         ],
       },
     };
@@ -234,6 +297,19 @@ export function handleDemo(
   }
   if (vmMatch && method === "DELETE") {
     state().vms.delete(vmMatch[1]);
+    return { status: 200, payload: {} };
+  }
+
+  const volumeMatch = pathname.match(/^\/volumes\/([0-9a-f]{32})$/);
+  if (volumeMatch && method === "GET") {
+    const volume = state().volumes.get(volumeMatch[1]);
+    if (!volume) {
+      return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
+    }
+    return { status: 200, payload: { inventory: volume } };
+  }
+  if (volumeMatch && method === "DELETE") {
+    state().volumes.delete(volumeMatch[1]);
     return { status: 200, payload: {} };
   }
 

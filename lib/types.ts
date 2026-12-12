@@ -34,6 +34,7 @@ export type DiskOption = {
 };
 
 export type QuotaWindow = {
+  used: number;
   remaining: number;
   limit: number | null;
 };
@@ -42,6 +43,20 @@ export type ResourceQuota = {
   cpu: QuotaWindow;
   memoryGiB: QuotaWindow;
   diskGiB: QuotaWindow;
+  cephGiB: QuotaWindow;
+};
+
+export type DbEngine = "postgresql" | "clickhouse";
+
+export type DbCluster = {
+  uuid: string;
+  name: string;
+  engine: DbEngine;
+};
+
+export type CephPool = {
+  uuid: string;
+  name: string;
 };
 
 export type Catalog = {
@@ -49,6 +64,8 @@ export type Catalog = {
   offerings: OfferingOption[];
   networks: NetworkOption[];
   disks: DiskOption[];
+  clusters: DbCluster[];
+  cephPools: CephPool[];
   quota: ResourceQuota;
 };
 
@@ -57,12 +74,16 @@ export type VmService = {
   name: string;
   description: string;
   state: string;
+  kind: "vm" | "database" | "ceph";
   cpuNum: number;
   memorySize: number;
   ips: string[];
   diskSize: number;
   createdAt: string | number | null;
   imageUuid: string | null;
+  engine?: DbEngine;
+  clusterName?: string;
+  poolName?: string;
 };
 
 export type ServiceKind = "vm" | "vm-disk";

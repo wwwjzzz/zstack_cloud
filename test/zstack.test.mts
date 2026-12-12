@@ -19,8 +19,13 @@ test("demo user signs in and creates a virtual machine without ZStack", async ()
   const client = new ZStackClient(session.endpoint, session.sessionUuid, session.accountUuid);
   const catalog = await client.listCatalog();
   assert.equal(catalog.quota.cpu.limit, 8);
+  assert.equal(catalog.quota.cpu.used, 0);
   assert.equal(catalog.quota.memoryGiB.limit, 16);
+  assert.equal(catalog.quota.memoryGiB.used, 0);
   assert.equal(catalog.quota.diskGiB.limit, 200);
+  assert.equal(catalog.quota.diskGiB.used, 0);
+  assert.equal(catalog.quota.cephGiB.limit, 100);
+  assert.equal(catalog.quota.cephGiB.used, 0);
   const resources = {
     imageUuid: catalog.images[0].uuid,
     l3NetworkUuid: catalog.networks[0].uuid,
@@ -42,6 +47,57 @@ test("demo user signs in and creates a virtual machine without ZStack", async ()
   assert.equal(created.memorySize, 4 * 1024 ** 3);
   assert.match(created.ips[0] ?? "", /^10\.0\.0\./);
   await client.remove(created.uuid);
+
+  assert.deepEqual(
+    catalog.clusters.map((cluster) => cluster.engine).sort(),
+    ["clickhouse", "postgresql"],
+  );
+  assert.equal(catalog.cephPools[0]?.name, "ceph-data");
+  await assert.rejects(
+    () =>
+      client.deployDatabase({
+        name: "too-wide",
+        clusterUuid: catalog.clusters[0].uuid,
+        cephPoolUuid: catalog.cephPools[0].uuid,
+        cephGiB: 201,
+      }),
+    /Квота Ceph/,
+  );
+  const database = await client.deployDatabase({
+    name: "app-db",
+    clusterUuid: catalog.clusters.find((cluster) => cluster.engine === "clickhouse")?.uuid ?? "",
+    cephPoolUuid: catalog.cephPools[0].uuid,
+    cephGiB: 20,
+  });
+  assert.equal(database.kind, "database");
+  assert.equal(database.engine, "clickhouse");
+  assert.equal(database.clusterName, "clickhouse-main");
+  assert.equal(database.diskSize, 20 * 1024 ** 3);
+  const after = await client.listCatalog();
+  assert.equal(after.quota.diskGiB.used, 0);
+  assert.equal(after.quota.diskGiB.remaining, 200);
+  assert.equal(after.quota.cephGiB.used, 20);
+  assert.equal(after.quota.cephGiB.remaining, 80);
+  await client.remove(database.uuid);
+  const freed = await client.listCatalog();
+  assert.equal(freed.quota.diskGiB.remaining, 200);
+  assert.equal(freed.quota.cephGiB.remaining, 100);
+
+  const volume = await client.deployCeph({
+    name: "backup",
+    cephPoolUuid: catalog.cephPools[0].uuid,
+    cephGiB: 15,
+  });
+  assert.equal(volume.kind, "ceph");
+  assert.equal(volume.poolName, "ceph-data");
+  assert.equal(volume.diskSize, 15 * 1024 ** 3);
+  const withVolume = await client.listCatalog();
+  assert.equal(withVolume.quota.diskGiB.remaining, 200);
+  assert.equal(withVolume.quota.cephGiB.used, 15);
+  assert.equal(withVolume.quota.cephGiB.remaining, 85);
+  await client.remove(volume.uuid);
+  const released = await client.listCatalog();
+  assert.equal(released.quota.cephGiB.remaining, 100);
 });
 
 test("endpoint accepts a management node origin and rejects other schemes", () => {

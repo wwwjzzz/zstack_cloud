@@ -52,7 +52,7 @@ export function LoginForm() {
   }
 
   return (
-    <form onSubmit={(event) => void onSubmit(event)} className="grid gap-4">
+    <form onSubmit={(event) => void onSubmit(event)} className="grid gap-3">
       <label className="grid gap-2 text-sm">
         <span className="text-muted">Адрес узла управления</span>
         <input
@@ -93,8 +93,8 @@ export function LoginForm() {
           {error}
         </p>
       ) : null}
-      <button type="submit" disabled={pending} className="btn-primary mt-2">
-        {pending ? "Проверяем вход…" : "Войти в облако"}
+      <button type="submit" disabled={pending} className="btn-primary mt-1">
+        {pending ? "Проверяем вход…" : "Войти"}
       </button>
       <button
         type="button"
@@ -102,13 +102,9 @@ export function LoginForm() {
         className="btn-ghost"
         onClick={() => void signIn(DEMO_ENDPOINT, DEMO_ACCOUNT, DEMO_PASSWORD)}
       >
-        Войти тестовым пользователем
+        Тестовый вход
       </button>
-      <p className="text-xs leading-5 text-muted">
-        Пока облака нет, используйте тестового пользователя <span className="text-paper">demo</span>,
-        пароль <span className="text-paper">demo</span>. Машины создаются внутри портала. Для
-        настоящего ZStack укажите адрес узла и учётную запись облака.
-      </p>
+      <p className="text-xs text-muted">Без облака: учётная запись demo, пароль demo.</p>
     </form>
   );
 }

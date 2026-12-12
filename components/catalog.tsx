@@ -5,38 +5,39 @@ import { AppFrame } from "@/components/app-frame";
 
 const SERVICES = [
   {
-    index: "01",
     href: "/deploy?service=vm",
     title: "Виртуальный сервер",
-    text: "Виртуальная машина из образа. Число CPU, память и размер диска выбираются в пределах квоты учётной записи.",
+    text: "Образ, сеть, CPU, память и диск в пределах квоты.",
   },
   {
-    index: "02",
     href: "/deploy?service=vm-disk",
     title: "Сервер с диском данных",
-    text: "Виртуальная машина и отдельный диск данных. Оба диска списываются из дисковой квоты.",
+    text: "То же и отдельный диск. Оба диска входят в дисковую квоту.",
+  },
+  {
+    href: "/deploy?service=database",
+    title: "База данных",
+    text: "База в уже созданном кластере PostgreSQL или ClickHouse и место в Ceph.",
+  },
+  {
+    href: "/deploy?service=ceph",
+    title: "Место в локальном Ceph",
+    text: "Том в локальном хранилище Ceph. Размер входит в дисковую квоту.",
   },
 ];
 
 export function Catalog() {
   return (
     <AppFrame>
-      <p className="kicker">Каталог</p>
-      <h1 className="page-title">Услуги</h1>
-      <p className="mt-4 max-w-2xl text-sm leading-6 text-muted">
-        Портал создаёт виртуальную машину через API ZStack. Размер CPU, памяти и диска ограничен
-        оставшейся квотой вашей учётной записи.
-      </p>
-      <div className="mt-8 grid gap-4 lg:grid-cols-2">
+      <h1 className="page-title">Каталог</h1>
+      <p className="mt-2 text-sm text-muted">Выберите услугу. Размер ресурсов ограничивает квота учётной записи.</p>
+      <div className="mt-5 grid gap-3 sm:grid-cols-2">
         {SERVICES.map((service) => (
-          <article key={service.href} className="flex flex-col border border-line bg-panel p-6">
-            <p className="font-mono text-xs text-copper">{service.index}</p>
-            <h2 className="mt-4 text-2xl text-paper">{service.title}</h2>
-            <p className="mt-3 flex-1 text-sm leading-6 text-muted">{service.text}</p>
-            <Link href={service.href} className="btn-primary mt-6 self-start">
-              Развернуть
-            </Link>
-          </article>
+          <Link key={service.href} href={service.href} className="card flex flex-col p-4 transition-colors hover:border-copper">
+            <h2 className="text-base font-medium text-paper">{service.title}</h2>
+            <p className="mt-1 flex-1 text-sm text-muted">{service.text}</p>
+            <span className="mt-4 text-sm font-medium text-tide">Создать</span>
+          </Link>
         ))}
       </div>
     </AppFrame>

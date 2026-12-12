@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { AppFrame } from "@/components/app-frame";
 import { ApiError, api } from "@/lib/client-api";
-import { formatBytes, formatDate, stateLabel } from "@/lib/format";
+import { formatDate, serviceSummary, stateLabel } from "@/lib/format";
 import type { VmService } from "@/lib/types";
 
 export function ServiceList() {
@@ -53,110 +53,84 @@ export function ServiceList() {
 
   return (
     <AppFrame>
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="kicker">Экземпляры</p>
-          <h1 className="page-title">Мои услуги</h1>
-        </div>
-        <div className="flex gap-3">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="page-title">Услуги</h1>
+        <div className="flex gap-2">
           <button type="button" onClick={() => load()} className="btn-ghost">
             Обновить
           </button>
           <Link href="/catalog" className="btn-primary">
-            Каталог
+            Создать
           </Link>
         </div>
       </header>
       {error ? (
-        <p role="alert" className="mt-6 text-sm text-danger">
+        <p role="alert" className="mt-4 text-sm text-danger">
           {error}
         </p>
       ) : null}
       {notice ? (
-        <p role="status" className="mt-6 text-sm text-copper">
+        <p role="status" className="mt-4 text-sm text-tide">
           {notice}
         </p>
       ) : null}
-      {!services ? <p className="mt-8 text-sm text-muted">Загрузка…</p> : null}
+      {!services ? <p className="mt-5 text-sm text-muted">Загрузка…</p> : null}
       {services && services.length === 0 ? (
-        <p className="mt-8 max-w-xl text-sm leading-6 text-muted">
-          Развёрнутых серверов нет.{" "}
-          <Link href="/catalog" className="text-copper">
+        <p className="mt-5 text-sm text-muted">
+          Услуг нет.{" "}
+          <Link href="/catalog" className="text-tide hover:text-paper">
             Открыть каталог
           </Link>
         </p>
       ) : null}
       {services && services.length > 0 ? (
-        <div className="mt-8 overflow-x-auto border border-line">
-          <table className="w-full min-w-[720px] text-left text-sm">
-            <thead className="bg-panel text-xs tracking-wide text-muted uppercase">
-              <tr>
-                <th className="px-4 py-3 font-medium">Сервер</th>
-                <th className="px-4 py-3 font-medium">Состояние</th>
-                <th className="px-4 py-3 font-medium">Ресурсы</th>
-                <th className="px-4 py-3 font-medium">Адрес</th>
-                <th className="px-4 py-3 font-medium">Создан</th>
-                <th className="px-4 py-3 font-medium">Действия</th>
-              </tr>
-            </thead>
-            <tbody>
-              {services.map((service) => {
-                const locked = busy === service.uuid;
-                return (
-                  <tr key={service.uuid} className="border-t border-line align-top">
-                    <td className="px-4 py-3">
-                      <p className="text-paper">{service.name}</p>
-                      {service.description ? (
-                        <p className="mt-1 max-w-xs text-xs text-muted">{service.description}</p>
-                      ) : null}
-                    </td>
-                    <td className={`px-4 py-3 ${service.state === "Running" ? "text-sage" : "text-muted"}`}>
-                      {stateLabel(service.state)}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-paper">
-                      {service.cpuNum} vCPU
-                      <br />
-                      {formatBytes(service.memorySize)}
-                      {service.diskSize > 0 ? (
-                        <>
-                          <br />
-                          диск {formatBytes(service.diskSize)}
-                        </>
-                      ) : null}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-paper">
-                      {service.ips.length > 0 ? service.ips.join(", ") : "—"}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-muted">{formatDate(service.createdAt)}</td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap gap-2">
-                        {service.state === "Stopped" ? (
-                          <button type="button" className="btn-ghost" disabled={locked} onClick={() => void run(service.uuid, "start")}>
-                            Запустить
-                          </button>
-                        ) : null}
-                        {service.state === "Running" ? (
-                          <button type="button" className="btn-ghost" disabled={locked} onClick={() => void run(service.uuid, "stop")}>
-                            Остановить
-                          </button>
-                        ) : null}
-                        {confirmUuid === service.uuid ? (
-                          <button type="button" className="btn-danger" disabled={locked} onClick={() => void run(service.uuid, "delete")}>
-                            Подтвердить
-                          </button>
-                        ) : (
-                          <button type="button" className="btn-ghost" disabled={locked} onClick={() => setConfirmUuid(service.uuid)}>
-                            Удалить
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <ul className="mt-5 grid gap-3">
+          {services.map((service) => {
+            const locked = busy === service.uuid;
+            const confirming = confirmUuid === service.uuid;
+            return (
+              <li key={service.uuid} className="card p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h2 className="truncate text-sm font-medium text-paper">{service.name}</h2>
+                    <p className="mt-1 text-sm text-muted">{serviceSummary(service)}</p>
+                    {service.description ? <p className="mt-1 truncate text-sm text-muted">{service.description}</p> : null}
+                    <p className="mt-1 text-xs text-muted">{formatDate(service.createdAt)}</p>
+                  </div>
+                  <span className={`shrink-0 text-sm ${service.state === "Running" ? "text-sage" : "text-muted"}`}>
+                    {stateLabel(service.state)}
+                  </span>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {service.kind === "vm" && service.state === "Stopped" ? (
+                    <button type="button" className="btn-ghost" disabled={locked} onClick={() => void run(service.uuid, "start")}>
+                      Запустить
+                    </button>
+                  ) : null}
+                  {service.kind === "vm" && service.state === "Running" ? (
+                    <button type="button" className="btn-ghost" disabled={locked} onClick={() => void run(service.uuid, "stop")}>
+                      Остановить
+                    </button>
+                  ) : null}
+                  {confirming ? (
+                    <>
+                      <button type="button" className="btn-danger" disabled={locked} onClick={() => void run(service.uuid, "delete")}>
+                        Удалить
+                      </button>
+                      <button type="button" className="btn-ghost" disabled={locked} onClick={() => setConfirmUuid("")}>
+                        Отмена
+                      </button>
+                    </>
+                  ) : (
+                    <button type="button" className="btn-ghost" disabled={locked} onClick={() => setConfirmUuid(service.uuid)}>
+                      Удалить
+                    </button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       ) : null}
     </AppFrame>
   );

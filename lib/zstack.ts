@@ -4,11 +4,13 @@ import { DEMO_ACCOUNT, DEMO_ACCOUNT_UUID, DEMO_ENDPOINT, DEMO_PASSWORD, DEMO_SES
 import { GIB, quotaFromUsages } from "./quota.ts";
 import type {
   Catalog,
+  DbEngine,
   DeployInput,
   DiskOption,
   ImageOption,
   NetworkOption,
   OfferingOption,
+  ResourceQuota,
   VmService,
 } from "./types";
 
@@ -144,6 +146,55 @@ function jobUuidFrom(location: string): string | null {
   return match?.[1] ?? null;
 }
 
+const DB_MARK = "portal-db";
+const CEPH_MARK = "portal-ceph";
+
+function encodeDatabase(engine: DbEngine, clusterName: string, description: string): string {
+  return [DB_MARK, engine, clusterName, description].join("\u001f");
+}
+
+function encodeCeph(poolName: string, description: string): string {
+  return [CEPH_MARK, poolName, description].join("\u001f");
+}
+
+function mapPortalVolume(volume: VolumeInventory): VmService | null {
+  if (!volume.uuid || !volume.name || !volume.description) return null;
+  const [mark, second, third, description] = volume.description.split("\u001f");
+  const base = {
+    uuid: volume.uuid,
+    name: volume.name,
+    description: description ?? "",
+    state: "Ready" as const,
+    cpuNum: 0,
+    memorySize: 0,
+    ips: [] as string[],
+    diskSize: volume.size ?? 0,
+    createdAt: volume.createDate ?? null,
+    imageUuid: null,
+  };
+  if (mark === DB_MARK && isEngine(second)) {
+    return { ...base, kind: "database", engine: second, clusterName: third || "кластер" };
+  }
+  if (mark === CEPH_MARK && second) {
+    return { ...base, description: third ?? "", kind: "ceph", poolName: second };
+  }
+  return null;
+}
+
+function isEngine(value: string | undefined): value is DbEngine {
+  return value === "postgresql" || value === "clickhouse";
+}
+
+function createdAtValue(value: string | number | null): number {
+  if (typeof value === "number") return value;
+  if (typeof value === "string" && /^\d+$/.test(value)) return Number(value);
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  }
+  return 0;
+}
+
 function mapVm(vm: VmInventory): VmService | null {
   if (!vm.uuid || !vm.name) return null;
   const ips = (vm.vmNics ?? [])
@@ -154,6 +205,7 @@ function mapVm(vm: VmInventory): VmService | null {
     name: vm.name,
     description: vm.description ?? "",
     state: vm.state ?? "Unknown",
+    kind: "vm",
     cpuNum: vm.cpuNum ?? 0,
     memorySize: vm.memorySize ?? 0,
     ips,
@@ -249,7 +301,7 @@ export class ZStackClient {
           size: image.size ?? 0,
         }))
         .sort(byName),
-      quota: quotaFromUsages(await this.quotaUsages()),
+      quota: await this.resourceQuota(),
       offerings: offerings
         .filter((offering) => !offering.type || offering.type === "UserVm")
         .map((offering) => ({
@@ -274,6 +326,18 @@ export class ZStackClient {
           diskSize: disk.diskSize ?? 0,
         }))
         .sort(byName),
+      clusters: (await this.optionalInventories<DbClusterRecord>("/database-clusters"))
+        .filter((cluster): cluster is DbClusterRecord & { engine: DbEngine } => isEngine(cluster.engine))
+        .map((cluster) => ({
+          uuid: cluster.uuid,
+          name: cluster.name,
+          engine: cluster.engine,
+        }))
+        .sort(byName),
+      cephPools: (await this.optionalInventories<PrimaryStorageRecord>("/primary-storage", ["type=Ceph"]))
+        .filter((pool) => pool.type === "Ceph" && pool.uuid && pool.name)
+        .map((pool) => ({ uuid: pool.uuid, name: pool.name }))
+        .sort(byName),
     };
   }
 
@@ -282,10 +346,12 @@ export class ZStackClient {
       limit: "100",
       sort: "-createDate",
     });
-    return vms
-      .map(mapVm)
-      .filter((vm): vm is VmService => vm !== null)
-      .filter((vm) => vm.state !== "Destroyed" && vm.state !== "Expunging");
+    const databases = (await this.optionalInventories<VolumeInventory>("/volumes", ["type=Data"]))
+      .map(mapPortalVolume)
+      .filter((service): service is VmService => service !== null);
+    return [...vms.map(mapVm).filter((vm): vm is VmService => vm !== null), ...databases]
+      .filter((service) => service.state !== "Destroyed" && service.state !== "Expunging")
+      .sort((a, b) => createdAtValue(b.createdAt) - createdAtValue(a.createdAt));
   }
 
   async deploy(input: DeployInput): Promise<VmService> {
@@ -336,6 +402,78 @@ export class ZStackClient {
     return vm;
   }
 
+  async deployDatabase(input: {
+    name: string;
+    description?: string;
+    clusterUuid: string;
+    cephPoolUuid: string;
+    cephGiB: number;
+  }): Promise<VmService> {
+    const name = input.name.trim();
+    if (!name || name.length > 255) {
+      throw new ZStackError("Укажите имя базы короче 255 символов", 400);
+    }
+    const description = (input.description ?? "").trim();
+    if (description.length > 2048) {
+      throw new ZStackError("Описание слишком длинное", 400);
+    }
+    assertUuid(input.clusterUuid, "Кластер");
+    assertUuid(input.cephPoolUuid, "Хранилище Ceph");
+    const cephGiB = wholeNumber(input.cephGiB, "Место в Ceph");
+
+    const catalog = await this.listCatalog();
+    const cluster = catalog.clusters.find((item) => item.uuid === input.clusterUuid);
+    const pool = catalog.cephPools.find((item) => item.uuid === input.cephPoolUuid);
+    if (!cluster) throw new ZStackError("Кластер не найден среди уже созданных", 400);
+    if (!pool) throw new ZStackError("Хранилище Ceph не найдено", 400);
+    assertWithinQuota(cephGiB, catalog.quota.cephGiB.remaining, "Ceph", "ГиБ");
+
+    const payload = await this.call("POST", "/volumes/data", {
+      params: {
+        name,
+        description: encodeDatabase(cluster.engine, cluster.name, description),
+        diskSize: cephGiB * GIB,
+        primaryStorageUuid: pool.uuid,
+      },
+    });
+    const service = mapPortalVolume(inventoryOf<VolumeInventory>(payload) ?? {});
+    if (!service) {
+      throw new ZStackError("Облако не вернуло выделенное место", 502);
+    }
+    return service;
+  }
+
+  async deployCeph(input: { name: string; description?: string; cephPoolUuid: string; cephGiB: number }): Promise<VmService> {
+    const name = input.name.trim();
+    if (!name || name.length > 255) {
+      throw new ZStackError("Укажите имя тома короче 255 символов", 400);
+    }
+    const description = (input.description ?? "").trim();
+    if (description.length > 2048) {
+      throw new ZStackError("Описание слишком длинное", 400);
+    }
+    assertUuid(input.cephPoolUuid, "Хранилище Ceph");
+    const cephGiB = wholeNumber(input.cephGiB, "Место в Ceph");
+    const catalog = await this.listCatalog();
+    const pool = catalog.cephPools.find((item) => item.uuid === input.cephPoolUuid);
+    if (!pool) throw new ZStackError("Локальное хранилище Ceph не найдено", 400);
+    assertWithinQuota(cephGiB, catalog.quota.cephGiB.remaining, "Ceph", "ГиБ");
+
+    const payload = await this.call("POST", "/volumes/data", {
+      params: {
+        name,
+        description: encodeCeph(pool.name, description),
+        diskSize: cephGiB * GIB,
+        primaryStorageUuid: pool.uuid,
+      },
+    });
+    const service = mapPortalVolume(inventoryOf<VolumeInventory>(payload) ?? {});
+    if (!service) {
+      throw new ZStackError("Облако не вернуло выделенное место", 502);
+    }
+    return service;
+  }
+
   async act(uuid: string, action: "start" | "stop"): Promise<void> {
     assertUuid(uuid, "Сервер");
     const body =
@@ -346,14 +484,32 @@ export class ZStackClient {
   }
 
   async remove(uuid: string): Promise<void> {
-    assertUuid(uuid, "Сервер");
+    assertUuid(uuid, "Услуга");
     const current = await this.getVm(uuid);
-    if (current && (current.state === "Running" || current.state === "Paused")) {
-      await this.call("PUT", `/vm-instances/${uuid}/actions`, {
-        stopVmInstance: { type: "cold" },
-      });
+    if (current) {
+      if (current.state === "Running" || current.state === "Paused") {
+        await this.call("PUT", `/vm-instances/${uuid}/actions`, {
+          stopVmInstance: { type: "cold" },
+        });
+      }
+      await this.call("DELETE", `/vm-instances/${uuid}?deleteMode=Permissive`);
+      return;
     }
-    await this.call("DELETE", `/vm-instances/${uuid}?deleteMode=Permissive`);
+    const volume = await this.getVolume(uuid);
+    if (volume && mapPortalVolume(volume)) {
+      await this.call("DELETE", `/volumes/${uuid}?deleteMode=Permissive`);
+      return;
+    }
+    throw new ZStackError("Услуга не найдена", 404);
+  }
+
+  private async getVolume(uuid: string): Promise<VolumeInventory | null> {
+    const { response, payload } = await this.raw("GET", `/volumes/${uuid}`);
+    if (response.status === 404) return null;
+    if (!response.ok || isErrorBody(payload)) {
+      throw this.asError(response.status, payload);
+    }
+    return inventoryOf<VolumeInventory>(payload);
   }
 
   private async getVm(uuid: string): Promise<VmService | null> {
@@ -365,6 +521,32 @@ export class ZStackClient {
     return mapVm(inventoryOf<VmInventory>(payload) ?? {});
   }
 
+  async resourceQuota(): Promise<ResourceQuota> {
+    const usages = await this.quotaUsages();
+    const quota = quotaFromUsages(usages);
+    if (!usages.some((item) => item.name === "ceph.capacity")) {
+      const used = await this.cephUsedGiB();
+      const limit = quota.cephGiB.limit;
+      quota.cephGiB = {
+        used,
+        limit,
+        remaining: limit === null ? quota.cephGiB.remaining : Math.max(0, limit - used),
+      };
+    }
+    return quota;
+  }
+
+  private async cephUsedGiB(): Promise<number> {
+    const pools = await this.optionalInventories<PrimaryStorageRecord>("/primary-storage", ["type=Ceph"]);
+    const poolIds = new Set(pools.map((pool) => pool.uuid));
+    if (poolIds.size === 0) return 0;
+    const volumes = await this.optionalInventories<VolumeInventory>("/volumes", ["type=Data"]);
+    const bytes = volumes
+      .filter((volume) => volume.primaryStorageUuid && poolIds.has(volume.primaryStorageUuid))
+      .reduce((sum, volume) => sum + (volume.size ?? 0), 0);
+    return Math.max(0, Math.ceil(bytes / GIB));
+  }
+
   private async quotaUsages(): Promise<{ name?: string; total?: number; used?: number }[]> {
     if (!this.accountUuid) return [];
     const payload = await this.call("GET", `/accounts/quota/${this.accountUuid}/usages`);
@@ -373,6 +555,18 @@ export class ZStackClient {
       if (Array.isArray(usages)) return usages as { name?: string; total?: number; used?: number }[];
     }
     return [];
+  }
+
+  private async optionalInventories<T>(path: string, conditions: string[] = []): Promise<T[]> {
+    const params = new URLSearchParams();
+    for (const condition of conditions) params.append("q", condition);
+    const qs = params.toString();
+    const { response, payload } = await this.raw("GET", qs ? `${path}?${qs}` : path);
+    if (response.status === 404) return [];
+    if (!response.ok || isErrorBody(payload)) {
+      throw this.asError(response.status, payload);
+    }
+    return inventoriesOf<T>(payload);
   }
 
   private async query<T>(path: string, conditions: string[], extra?: Record<string, string>): Promise<T[]> {
@@ -494,3 +688,13 @@ type ImageRecord = ImageOption & { system?: boolean; status?: string; state?: st
 type OfferingRecord = OfferingOption & { type?: string; state?: string };
 type NetworkRecord = NetworkOption & { system?: boolean; state?: string };
 type DiskRecord = DiskOption & { state?: string };
+type DbClusterRecord = { uuid: string; name: string; engine?: string };
+type PrimaryStorageRecord = { uuid: string; name: string; type?: string };
+type VolumeInventory = {
+  uuid?: string;
+  name?: string;
+  description?: string;
+  size?: number;
+  primaryStorageUuid?: string;
+  createDate?: string | number | null;
+};

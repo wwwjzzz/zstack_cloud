@@ -1,4 +1,6 @@
 import { Suspense } from "react";
+import { CephForm } from "@/components/ceph-form";
+import { DatabaseForm } from "@/components/database-form";
 import { DeployForm } from "@/components/deploy-form";
 import type { ServiceKind } from "@/lib/types";
 
@@ -20,6 +22,8 @@ async function DeployGate({
   searchParams: Promise<{ service?: string }>;
 }) {
   const params = await searchParams;
+  if (params.service === "database") return <DatabaseForm />;
+  if (params.service === "ceph") return <CephForm />;
   const kind: ServiceKind = params.service === "vm-disk" ? "vm-disk" : "vm";
   return <DeployForm kind={kind} />;
 }

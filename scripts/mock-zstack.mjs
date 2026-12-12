@@ -174,6 +174,7 @@ export function startMock() {
               total: 500 * 1024 ** 3,
               used: list.reduce((sum, vm) => sum + (vm.rootDiskSize ?? 0) + (vm.dataDiskSize ?? 0), 0),
             },
+            { name: "ceph.capacity", total: 100 * 1024 ** 3, used: 0 },
           ],
         });
         return;

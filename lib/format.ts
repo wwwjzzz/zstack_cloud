@@ -10,11 +10,38 @@ const STATES: Record<string, string> = {
   Migrating: "Миграция",
   Paused: "На паузе",
   Unknown: "Неизвестно",
+  Ready: "Выделено",
   VolumeMigrating: "Перенос диска",
 };
 
 export function stateLabel(state: string): string {
   return STATES[state] ?? state;
+}
+
+export function engineLabel(engine: string | undefined): string {
+  if (engine === "postgresql") return "PostgreSQL";
+  if (engine === "clickhouse") return "ClickHouse";
+  return engine || "База данных";
+}
+
+export function serviceSummary(service: {
+  kind: "vm" | "database" | "ceph";
+  cpuNum: number;
+  memorySize: number;
+  diskSize: number;
+  ips: string[];
+  engine?: string;
+  clusterName?: string;
+  poolName?: string;
+}): string {
+  if (service.kind === "ceph") {
+    return `Локальный Ceph · ${service.poolName ?? "хранилище"} · ${formatBytes(service.diskSize)}`;
+  }
+  if (service.kind === "database") {
+    return `${engineLabel(service.engine)} · ${service.clusterName ?? "кластер"} · Ceph ${formatBytes(service.diskSize)}`;
+  }
+  const disk = service.diskSize > 0 ? ` · ${formatBytes(service.diskSize)}` : "";
+  return `${service.cpuNum} vCPU · ${formatBytes(service.memorySize)}${disk} · ${service.ips[0] ?? "без адреса"}`;
 }
 
 export function formatBytes(bytes: number): string {

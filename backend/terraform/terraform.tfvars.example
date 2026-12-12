@@ -1,0 +1,11 @@
+zstack_host      = "mn.example.internal"
+zstack_port      = 8080
+name             = "web-1"
+description      = "Виртуальный сервер"
+image_uuid       = "00000000000000000000000000000000"
+l3_network_uuid  = "11111111111111111111111111111111"
+cpu              = 2
+memory_gib       = 4
+disk_gib         = 40
+data_disk_gib    = 0
+power_state      = "Running"

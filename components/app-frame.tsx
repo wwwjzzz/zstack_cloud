@@ -9,7 +9,7 @@ import { DEMO_ENDPOINT } from "@/lib/demo-user";
 const LINKS = [
   { href: "/", label: "Обзор" },
   { href: "/catalog", label: "Каталог" },
-  { href: "/services", label: "Мои услуги" },
+  { href: "/services", label: "Услуги" },
 ];
 
 type Me = { accountName: string; endpoint: string };
@@ -32,52 +32,55 @@ export function AppFrame({ children }: { children: React.ReactNode }) {
     router.refresh();
   }
 
+  const cloud = me?.endpoint === DEMO_ENDPOINT ? "Локальное облако" : me?.endpoint;
+
   return (
-    <div className="min-h-full md:grid md:grid-cols-[250px_1fr]">
-      <aside className="flex flex-col border-b border-line bg-ink/80 px-5 py-6 md:min-h-full md:border-r md:border-b-0">
-        <Link href="/" className="flex items-center gap-3">
-          <span className="grid h-10 w-10 place-items-center bg-copper text-ink">
-            <span className="block h-4 w-4 border-2 border-ink border-t-0 border-l-0" />
-          </span>
-          <span>
-            <span className="block font-mono text-[11px] tracking-[0.22em] text-copper uppercase">
+    <div className="min-h-full">
+      <header className="sticky top-0 z-10 border-b border-line bg-ink/95 backdrop-blur">
+        <div className="mx-auto flex max-w-5xl flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center">
+          <div className="flex items-center justify-between gap-3">
+            <Link href="/" className="text-sm font-semibold tracking-tight text-paper">
               ZStack
-            </span>
-            <span className="block text-sm text-paper">Портал услуг</span>
-          </span>
-        </Link>
-        <nav className="mt-8 flex gap-2 md:flex-col">
-          {LINKS.map((link) => {
-            const active = pathname === link.href;
-            return (
-              <Link
-                key={link.href}
-                href={link.href}
-                aria-current={active ? "page" : undefined}
-                className={`rounded-sm px-3 py-2 text-sm ${
-                  active ? "bg-panel-2 text-paper" : "text-muted hover:text-paper"
-                }`}
-              >
-                {link.label}
-              </Link>
-            );
-          })}
-        </nav>
-        <div className="mt-6 md:mt-auto">
-          <p className="truncate font-mono text-xs text-paper">{me?.accountName ?? "…"}</p>
-          <p className="truncate text-xs text-muted">
-            {me?.endpoint === DEMO_ENDPOINT ? "Локальное облако" : me?.endpoint}
-          </p>
-          <button
-            type="button"
-            onClick={() => void logout()}
-            className="mt-3 text-sm text-copper hover:text-paper"
-          >
-            Выйти
-          </button>
+            </Link>
+            <button type="button" onClick={() => void logout()} className="text-sm text-muted hover:text-paper sm:hidden">
+              Выйти
+            </button>
+          </div>
+          <nav className="flex gap-1">
+            {LINKS.map((link) => {
+              const active = pathname === link.href;
+              return (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  aria-current={active ? "page" : undefined}
+                  className={`rounded-md px-3 py-1.5 text-sm ${
+                    active ? "bg-panel-2 text-paper" : "text-muted hover:text-paper"
+                  }`}
+                >
+                  {link.label}
+                </Link>
+              );
+            })}
+          </nav>
+          {me ? (
+            <p className="truncate text-xs text-muted sm:hidden">
+              {me.accountName}
+              {cloud ? ` · ${cloud}` : ""}
+            </p>
+          ) : null}
+          <div className="hidden min-w-0 items-center gap-3 sm:ml-auto sm:flex">
+            <p className="truncate text-sm text-muted">
+              <span className="text-paper">{me?.accountName ?? "…"}</span>
+              {cloud ? <span> · {cloud}</span> : null}
+            </p>
+            <button type="button" onClick={() => void logout()} className="shrink-0 text-sm text-tide hover:text-paper">
+              Выйти
+            </button>
+          </div>
         </div>
-      </aside>
-      <main className="px-5 py-8 md:px-10 md:py-10">{children}</main>
+      </header>
+      <main className="mx-auto w-full max-w-5xl px-4 py-6">{children}</main>
     </div>
   );
 }

@@ -99,22 +99,19 @@ export function DeployForm({ kind }: { kind: ServiceKind }) {
 
   return (
     <AppFrame>
-      <p className="kicker">Развёртывание</p>
-      <h1 className="page-title">{title}</h1>
-      <p className="mt-3 text-sm text-muted">
-        <Link href="/catalog" className="text-copper hover:text-paper">
-          Назад в каталог
-        </Link>
-      </p>
+      <Link href="/catalog" className="text-sm text-muted hover:text-paper">
+        Каталог
+      </Link>
+      <h1 className="page-title mt-2">{title}</h1>
 
-      {!catalog && !error ? <p className="mt-8 text-sm text-muted">Загрузка квот и ресурсов облака…</p> : null}
+      {!catalog && !error ? <p className="mt-5 text-sm text-muted">Загрузка…</p> : null}
       {error ? (
         <p role="alert" className="mt-6 text-sm text-danger">
           {error}
         </p>
       ) : null}
       {notice ? (
-        <p role="status" className="mt-6 text-sm text-copper">
+        <p role="status" className="mt-6 text-sm text-tide">
           {notice}{" "}
           <Link href="/services" className="underline">
             Открыть список
@@ -129,34 +126,49 @@ export function DeployForm({ kind }: { kind: ServiceKind }) {
       ) : null}
 
       {catalog && quota && catalog.images.length > 0 ? (
-        <form onSubmit={(event) => void onSubmit(event)} className="mt-8 grid gap-8 lg:grid-cols-[minmax(0,1fr)_280px]">
-          <div className="grid gap-4">
-            <label className="grid gap-2 text-sm">
-              <span className="text-muted">Имя сервера</span>
-              <input required value={name} onChange={(event) => setName(event.target.value)} className="field" maxLength={255} />
-            </label>
-            <label className="grid gap-2 text-sm">
-              <span className="text-muted">Описание</span>
-              <textarea value={description} onChange={(event) => setDescription(event.target.value)} className="field min-h-24" maxLength={2048} />
-            </label>
+        <form onSubmit={(event) => void onSubmit(event)} className="mt-5 grid gap-3">
+          <label className="grid gap-1.5 text-sm">
+            <span className="text-muted">Имя</span>
+            <input
+              required
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              className="field"
+              maxLength={255}
+              placeholder="web-1"
+            />
+          </label>
+          <label className="grid gap-1.5 text-sm">
+            <span className="text-muted">Описание</span>
+            <input
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+              className="field"
+              maxLength={2048}
+              placeholder="Необязательно"
+            />
+          </label>
+          <div className="grid gap-3 sm:grid-cols-2">
             <Select
               label="Образ"
               value={imageUuid}
               onChange={setImageUuid}
               options={catalog.images.map((item) => ({
                 value: item.uuid,
-                label: `${item.name} · ${item.platform}`,
+                label: item.platform ? `${item.name} · ${item.platform}` : item.name,
               }))}
             />
             <Select
-              label="Сеть L3"
+              label="Сеть"
               value={networkUuid}
               onChange={setNetworkUuid}
               options={catalog.networks.map((item) => ({
                 value: item.uuid,
-                label: item.category ? `${item.name} · ${item.category}` : item.name,
+                label: item.name,
               }))}
             />
+          </div>
+          <div className={`grid gap-3 ${kind === "vm-disk" ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"}`}>
             <Quantity label="CPU" hint={quotaHint(quota.cpu, "vCPU")} value={cpu} max={quota.cpu.remaining} onChange={setCpu} />
             <Quantity
               label="Память, ГиБ"
@@ -175,28 +187,29 @@ export function DeployForm({ kind }: { kind: ServiceKind }) {
             {kind === "vm-disk" ? (
               <Quantity
                 label="Диск данных, ГиБ"
-                hint={`вместе с корневым диском не больше ${quota.diskGiB.remaining} ГиБ`}
+                hint={`с корневым не больше ${quota.diskGiB.remaining} ГиБ`}
                 value={dataDiskGiB}
                 max={Math.max(0, quota.diskGiB.remaining - diskGiB)}
                 onChange={setDataDiskGiB}
               />
             ) : null}
-            {catalog.networks.length === 0 ? <p className="text-sm text-danger">В облаке нет доступной сети L3.</p> : null}
-            {quota.cpu.remaining < 1 || quota.memoryGiB.remaining < 1 || quota.diskGiB.remaining < 1 ? (
-              <p className="text-sm text-danger">Квота учётной записи исчерпана. Освободите ресурсы или увеличьте квоту в ZStack.</p>
-            ) : null}
-            <button type="submit" className="btn-primary mt-2" disabled={!ready || pending}>
-              {pending ? "Развёртывание…" : "Развернуть"}
+          </div>
+          {catalog.networks.length === 0 ? <p className="text-sm text-danger">В облаке нет доступной сети.</p> : null}
+          {quota.cpu.remaining < 1 || quota.memoryGiB.remaining < 1 || quota.diskGiB.remaining < 1 ? (
+            <p className="text-sm text-danger">Квота исчерпана. Освободите ресурсы или увеличьте её в ZStack.</p>
+          ) : null}
+          <div className="mt-2 flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-muted">
+              <span className="text-paper">{name.trim() || "Без имени"}</span>
+              {" · "}
+              {image?.name ?? "образ не выбран"}
+              {" · "}
+              <span className="font-mono text-tide">{summary}</span>
+            </p>
+            <button type="submit" className="btn-primary shrink-0" disabled={!ready || pending}>
+              {pending ? "Создаём…" : "Создать"}
             </button>
           </div>
-          <aside className="h-fit border border-line bg-panel p-5">
-            <p className="text-xs tracking-wide text-muted uppercase">Состав</p>
-            <p className="mt-3 text-lg text-paper">{name.trim() || "Без имени"}</p>
-            <p className="mt-2 font-mono text-sm text-copper">{summary}</p>
-            <p className="mt-4 text-sm leading-6 text-muted">
-              {image ? image.name : "Образ не выбран"}. Размер ограничен остатком квоты этой учётной записи.
-            </p>
-          </aside>
         </form>
       ) : null}
     </AppFrame>
@@ -222,11 +235,8 @@ function Quantity({
   onChange: (value: number) => void;
 }) {
   return (
-    <label className="grid gap-2 text-sm">
-      <span className="flex items-baseline justify-between gap-3">
-        <span className="text-muted">{label}</span>
-        <span className="text-xs text-copper">{hint}</span>
-      </span>
+    <label className="grid gap-1.5 text-sm">
+      <span className="text-muted">{label}</span>
       <input
         className="field"
         type="number"
@@ -238,6 +248,7 @@ function Quantity({
         value={value}
         onChange={(event) => onChange(Number(event.target.value))}
       />
+      <span className="text-xs text-muted">{hint}</span>
     </label>
   );
 }
@@ -254,7 +265,7 @@ function Select({
   options: { value: string; label: string }[];
 }) {
   return (
-    <label className="grid gap-2 text-sm">
+    <label className="grid gap-1.5 text-sm">
       <span className="text-muted">{label}</span>
       <select value={value} onChange={(event) => onChange(event.target.value)} className="field" required>
         {options.length === 0 ? <option value="">Нет вариантов</option> : null}
