@@ -185,6 +185,34 @@ function isEngine(value: string | undefined): value is DbEngine {
   return value === "postgresql" || value === "clickhouse";
 }
 
+const NAMESPACE_NAME = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
+
+function namespaceName(value: string): string {
+  const name = value.trim();
+  if (!NAMESPACE_NAME.test(name) || name.length > 63) {
+    throw new ZStackError("Имя namespace: латиница в нижнем регистре, цифры и дефис, до 63 символов", 400);
+  }
+  return name;
+}
+
+function mapNamespace(namespace: NamespaceInventory): VmService | null {
+  if (!namespace.uuid || !namespace.name) return null;
+  return {
+    uuid: namespace.uuid,
+    name: namespace.name,
+    description: namespace.description ?? "",
+    state: namespace.state || "Active",
+    kind: "namespace",
+    cpuNum: namespace.cpuNum ?? 0,
+    memorySize: namespace.memorySize ?? 0,
+    ips: [],
+    diskSize: 0,
+    createdAt: namespace.createDate ?? null,
+    imageUuid: null,
+    clusterName: namespace.clusterName || "кластер",
+  };
+}
+
 function createdAtValue(value: string | number | null): number {
   if (typeof value === "number") return value;
   if (typeof value === "string" && /^\d+$/.test(value)) return Number(value);
@@ -338,6 +366,10 @@ export class ZStackClient {
         .filter((pool) => pool.type === "Ceph" && pool.uuid && pool.name)
         .map((pool) => ({ uuid: pool.uuid, name: pool.name }))
         .sort(byName),
+      kubernetesClusters: (await this.optionalInventories<KubernetesClusterRecord>("/kubernetes-clusters"))
+        .filter((cluster) => cluster.uuid && cluster.name)
+        .map((cluster) => ({ uuid: cluster.uuid, name: cluster.name }))
+        .sort(byName),
     };
   }
 
@@ -349,7 +381,10 @@ export class ZStackClient {
     const databases = (await this.optionalInventories<VolumeInventory>("/volumes", ["type=Data"]))
       .map(mapPortalVolume)
       .filter((service): service is VmService => service !== null);
-    return [...vms.map(mapVm).filter((vm): vm is VmService => vm !== null), ...databases]
+    const namespaces = (await this.optionalInventories<NamespaceInventory>("/kubernetes-namespaces"))
+      .map(mapNamespace)
+      .filter((service): service is VmService => service !== null);
+    return [...vms.map(mapVm).filter((vm): vm is VmService => vm !== null), ...databases, ...namespaces]
       .filter((service) => service.state !== "Destroyed" && service.state !== "Expunging")
       .sort((a, b) => createdAtValue(b.createdAt) - createdAtValue(a.createdAt));
   }
@@ -474,6 +509,43 @@ export class ZStackClient {
     return service;
   }
 
+  async deployNamespace(input: {
+    name: string;
+    description?: string;
+    clusterUuid: string;
+    cpuNum: number;
+    memoryGiB: number;
+  }): Promise<VmService> {
+    const name = namespaceName(input.name);
+    const description = (input.description ?? "").trim();
+    if (description.length > 2048) {
+      throw new ZStackError("Описание слишком длинное", 400);
+    }
+    assertUuid(input.clusterUuid, "Кластер Kubernetes");
+    const cpuNum = wholeNumber(input.cpuNum, "CPU");
+    const memoryGiB = wholeNumber(input.memoryGiB, "Память");
+    const catalog = await this.listCatalog();
+    const cluster = catalog.kubernetesClusters.find((item) => item.uuid === input.clusterUuid);
+    if (!cluster) throw new ZStackError("Кластер Kubernetes не найден среди уже созданных", 400);
+    assertWithinQuota(cpuNum, catalog.quota.cpu.remaining, "CPU", "vCPU");
+    assertWithinQuota(memoryGiB, catalog.quota.memoryGiB.remaining, "памяти", "ГиБ");
+
+    const payload = await this.call("POST", "/kubernetes-namespaces", {
+      params: {
+        name,
+        description,
+        clusterUuid: cluster.uuid,
+        cpuNum,
+        memorySize: memoryGiB * GIB,
+      },
+    });
+    const service = mapNamespace(inventoryOf<NamespaceInventory>(payload) ?? {});
+    if (!service) {
+      throw new ZStackError("Облако не вернуло namespace", 502);
+    }
+    return service;
+  }
+
   async act(uuid: string, action: "start" | "stop"): Promise<void> {
     assertUuid(uuid, "Сервер");
     const body =
@@ -500,7 +572,21 @@ export class ZStackClient {
       await this.call("DELETE", `/volumes/${uuid}?deleteMode=Permissive`);
       return;
     }
+    const namespace = await this.getNamespace(uuid);
+    if (namespace) {
+      await this.call("DELETE", `/kubernetes-namespaces/${uuid}?deleteMode=Permissive`);
+      return;
+    }
     throw new ZStackError("Услуга не найдена", 404);
+  }
+
+  private async getNamespace(uuid: string): Promise<VmService | null> {
+    const { response, payload } = await this.raw("GET", `/kubernetes-namespaces/${uuid}`);
+    if (response.status === 404) return null;
+    if (!response.ok || isErrorBody(payload)) {
+      throw this.asError(response.status, payload);
+    }
+    return mapNamespace(inventoryOf<NamespaceInventory>(payload) ?? {});
   }
 
   private async getVolume(uuid: string): Promise<VolumeInventory | null> {
@@ -689,6 +775,17 @@ type OfferingRecord = OfferingOption & { type?: string; state?: string };
 type NetworkRecord = NetworkOption & { system?: boolean; state?: string };
 type DiskRecord = DiskOption & { state?: string };
 type DbClusterRecord = { uuid: string; name: string; engine?: string };
+type KubernetesClusterRecord = { uuid: string; name: string };
+type NamespaceInventory = {
+  uuid?: string;
+  name?: string;
+  description?: string;
+  clusterName?: string;
+  cpuNum?: number;
+  memorySize?: number;
+  state?: string;
+  createDate?: string | number | null;
+};
 type PrimaryStorageRecord = { uuid: string; name: string; type?: string };
 type VolumeInventory = {
   uuid?: string;

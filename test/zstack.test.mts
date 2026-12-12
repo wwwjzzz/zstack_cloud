@@ -98,6 +98,46 @@ test("demo user signs in and creates a virtual machine without ZStack", async ()
   await client.remove(volume.uuid);
   const released = await client.listCatalog();
   assert.equal(released.quota.cephGiB.remaining, 100);
+
+  assert.deepEqual(
+    catalog.kubernetesClusters.map((cluster) => cluster.name).sort(),
+    ["k8s-dev", "k8s-prod"],
+  );
+  const prod = catalog.kubernetesClusters.find((cluster) => cluster.name === "k8s-prod");
+  assert.ok(prod);
+  await assert.rejects(
+    () => client.deployNamespace({ name: "App", clusterUuid: prod.uuid, cpuNum: 1, memoryGiB: 1 }),
+    /Имя namespace/,
+  );
+  await assert.rejects(
+    () => client.deployNamespace({ name: "too-big", clusterUuid: prod.uuid, cpuNum: 9, memoryGiB: 1 }),
+    /Квота CPU/,
+  );
+  const namespace = await client.deployNamespace({
+    name: "app",
+    clusterUuid: prod.uuid,
+    cpuNum: 1,
+    memoryGiB: 2,
+  });
+  assert.equal(namespace.kind, "namespace");
+  assert.equal(namespace.state, "Active");
+  assert.equal(namespace.clusterName, "k8s-prod");
+  assert.equal(namespace.cpuNum, 1);
+  assert.equal(namespace.memorySize, 2 * 1024 ** 3);
+  const withNamespace = await client.listCatalog();
+  assert.equal(withNamespace.quota.cpu.used, 1);
+  assert.equal(withNamespace.quota.cpu.remaining, 7);
+  assert.equal(withNamespace.quota.memoryGiB.used, 2);
+  assert.equal(withNamespace.quota.memoryGiB.remaining, 14);
+  const listed = await client.listServices();
+  assert.equal(
+    listed.some((service) => service.uuid === namespace.uuid && service.kind === "namespace"),
+    true,
+  );
+  await client.remove(namespace.uuid);
+  const afterNamespace = await client.listCatalog();
+  assert.equal(afterNamespace.quota.cpu.used, 0);
+  assert.equal(afterNamespace.quota.memoryGiB.used, 0);
 });
 
 test("endpoint accepts a management node origin and rejects other schemes", () => {

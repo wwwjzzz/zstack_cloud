@@ -97,7 +97,9 @@ export function ServiceList() {
                     {service.description ? <p className="mt-1 truncate text-sm text-muted">{service.description}</p> : null}
                     <p className="mt-1 text-xs text-muted">{formatDate(service.createdAt)}</p>
                   </div>
-                  <span className={`shrink-0 text-sm ${service.state === "Running" ? "text-sage" : "text-muted"}`}>
+                  <span
+                    className={`shrink-0 text-sm ${service.state === "Running" || service.state === "Active" ? "text-sage" : "text-muted"}`}
+                  >
                     {stateLabel(service.state)}
                   </span>
                 </div>

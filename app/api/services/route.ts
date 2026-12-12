@@ -41,6 +41,28 @@ export async function POST(request: Request) {
       return fail(error);
     }
   }
+  if (body?.kind === "namespace") {
+    if (
+      typeof body.name !== "string" ||
+      typeof body.clusterUuid !== "string" ||
+      typeof body.cpuNum !== "number" ||
+      typeof body.memoryGiB !== "number"
+    ) {
+      return NextResponse.json({ error: "Заполните параметры namespace" }, { status: 400 });
+    }
+    try {
+      const service = await gate.client.deployNamespace({
+        name: body.name,
+        description: typeof body.description === "string" ? body.description : undefined,
+        clusterUuid: body.clusterUuid,
+        cpuNum: body.cpuNum,
+        memoryGiB: body.memoryGiB,
+      });
+      return NextResponse.json({ service }, { status: 201 });
+    } catch (error) {
+      return fail(error);
+    }
+  }
   if (body?.kind === "ceph") {
     if (typeof body.name !== "string" || typeof body.cephPoolUuid !== "string" || typeof body.cephGiB !== "number") {
       return NextResponse.json({ error: "Заполните параметры места в Ceph" }, { status: 400 });

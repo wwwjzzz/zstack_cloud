@@ -11,6 +11,7 @@ const STATES: Record<string, string> = {
   Paused: "На паузе",
   Unknown: "Неизвестно",
   Ready: "Выделено",
+  Active: "Активен",
   VolumeMigrating: "Перенос диска",
 };
 
@@ -25,7 +26,7 @@ export function engineLabel(engine: string | undefined): string {
 }
 
 export function serviceSummary(service: {
-  kind: "vm" | "database" | "ceph";
+  kind: "vm" | "database" | "ceph" | "namespace";
   cpuNum: number;
   memorySize: number;
   diskSize: number;
@@ -34,6 +35,9 @@ export function serviceSummary(service: {
   clusterName?: string;
   poolName?: string;
 }): string {
+  if (service.kind === "namespace") {
+    return `Kubernetes · ${service.clusterName ?? "кластер"} · ${service.cpuNum} vCPU · ${formatBytes(service.memorySize)}`;
+  }
   if (service.kind === "ceph") {
     return `Локальный Ceph · ${service.poolName ?? "хранилище"} · ${formatBytes(service.diskSize)}`;
   }

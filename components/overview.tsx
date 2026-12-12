@@ -86,7 +86,9 @@ export function Overview() {
                   <p className="truncate text-sm text-paper">{service.name}</p>
                   <p className="mt-0.5 truncate font-mono text-xs text-muted">{serviceSummary(service)}</p>
                 </div>
-                <span className={`shrink-0 text-sm ${service.state === "Running" ? "text-sage" : "text-muted"}`}>
+                <span
+                  className={`shrink-0 text-sm ${service.state === "Running" || service.state === "Active" ? "text-sage" : "text-muted"}`}
+                >
                   {stateLabel(service.state)}
                 </span>
               </li>

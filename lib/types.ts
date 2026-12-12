@@ -59,6 +59,11 @@ export type CephPool = {
   name: string;
 };
 
+export type KubernetesCluster = {
+  uuid: string;
+  name: string;
+};
+
 export type Catalog = {
   images: ImageOption[];
   offerings: OfferingOption[];
@@ -66,6 +71,7 @@ export type Catalog = {
   disks: DiskOption[];
   clusters: DbCluster[];
   cephPools: CephPool[];
+  kubernetesClusters: KubernetesCluster[];
   quota: ResourceQuota;
 };
 
@@ -74,7 +80,7 @@ export type VmService = {
   name: string;
   description: string;
   state: string;
-  kind: "vm" | "database" | "ceph";
+  kind: "vm" | "database" | "ceph" | "namespace";
   cpuNum: number;
   memorySize: number;
   ips: string[];

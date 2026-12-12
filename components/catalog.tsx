@@ -22,7 +22,12 @@ const SERVICES = [
   {
     href: "/deploy?service=ceph",
     title: "Место в локальном Ceph",
-    text: "Том в локальном хранилище Ceph. Размер входит в дисковую квоту.",
+    text: "Том в локальном хранилище Ceph. Размер входит в квоту Ceph.",
+  },
+  {
+    href: "/deploy?service=namespace",
+    title: "Namespace в Kubernetes",
+    text: "Пространство имён в уже созданном кластере. CPU и память входят в квоту.",
   },
 ];
 

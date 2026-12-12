@@ -34,9 +34,22 @@ type DemoVolume = {
   createDate: number;
 };
 
+type DemoNamespace = {
+  uuid: string;
+  name: string;
+  description: string;
+  clusterUuid: string;
+  clusterName: string;
+  cpuNum: number;
+  memorySize: number;
+  state: string;
+  createDate: number;
+};
+
 type DemoState = {
   vms: Map<string, DemoVm>;
   volumes: Map<string, DemoVolume>;
+  namespaces: Map<string, DemoNamespace>;
   nextIp: number;
 };
 
@@ -103,6 +116,11 @@ const cephPools = [
   { uuid: "3".repeat(32), name: "ceph-data", type: "Ceph", state: "Enabled" },
 ];
 
+const kubernetesClusters = [
+  { uuid: "4".repeat(32), name: "k8s-prod" },
+  { uuid: "5".repeat(32), name: "k8s-dev" },
+];
+
 const disks = [
   {
     uuid: "1".repeat(32),
@@ -115,21 +133,27 @@ const disks = [
 function state(): DemoState {
   const globalStore = globalThis as typeof globalThis & { __zstackDemo?: DemoState };
   if (!globalStore.__zstackDemo) {
-    globalStore.__zstackDemo = { vms: new Map(), volumes: new Map(), nextIp: 10 };
+    globalStore.__zstackDemo = { vms: new Map(), volumes: new Map(), namespaces: new Map(), nextIp: 10 };
   }
   if (!globalStore.__zstackDemo.volumes) {
     globalStore.__zstackDemo.volumes = new Map();
+  }
+  if (!globalStore.__zstackDemo.namespaces) {
+    globalStore.__zstackDemo.namespaces = new Map();
   }
   return globalStore.__zstackDemo;
 }
 
 function usedResources() {
-  const vms = [...state().vms.values()];
+  const cloud = state();
+  const vms = [...cloud.vms.values()];
+  const namespaces = [...cloud.namespaces.values()];
   return {
-    cpu: vms.reduce((sum, vm) => sum + vm.cpuNum, 0),
-    memory: vms.reduce((sum, vm) => sum + vm.memorySize, 0),
+    cpu: vms.reduce((sum, vm) => sum + vm.cpuNum, 0) + namespaces.reduce((sum, item) => sum + item.cpuNum, 0),
+    memory:
+      vms.reduce((sum, vm) => sum + vm.memorySize, 0) + namespaces.reduce((sum, item) => sum + item.memorySize, 0),
     disk: vms.reduce((sum, vm) => sum + (vm.rootDiskSize ?? 0) + (vm.dataDiskSize ?? 0), 0),
-    ceph: [...state().volumes.values()].reduce((sum, volume) => sum + volume.size, 0),
+    ceph: [...cloud.volumes.values()].reduce((sum, volume) => sum + volume.size, 0),
   };
 }
 
@@ -174,6 +198,57 @@ export function handleDemo(
   }
   if (method === "GET" && pathname === "/primary-storage") {
     return { status: 200, payload: { inventories: cephPools } };
+  }
+  if (method === "GET" && pathname === "/kubernetes-clusters") {
+    return { status: 200, payload: { inventories: kubernetesClusters } };
+  }
+  if (method === "GET" && pathname === "/kubernetes-namespaces") {
+    return { status: 200, payload: { inventories: [...state().namespaces.values()] } };
+  }
+  if (method === "POST" && pathname === "/kubernetes-namespaces") {
+    const params = (record.params ?? {}) as {
+      name?: string;
+      description?: string;
+      clusterUuid?: string;
+      cpuNum?: number;
+      memorySize?: number;
+    };
+    const cluster = kubernetesClusters.find((item) => item.uuid === params.clusterUuid);
+    if (!cluster) {
+      return { status: 400, payload: { error: { code: "SYS.1001", description: "Кластер Kubernetes не найден" } } };
+    }
+    const name = params.name ?? "";
+    const duplicate = [...state().namespaces.values()].some(
+      (item) => item.clusterUuid === cluster.uuid && item.name === name,
+    );
+    if (duplicate) {
+      return {
+        status: 400,
+        payload: { error: { code: "QUOTA", description: "Namespace с таким именем уже есть в кластере" } },
+      };
+    }
+    const cpuNum = params.cpuNum ?? 1;
+    const memorySize = params.memorySize ?? 1024 ** 3;
+    const used = usedResources();
+    if (used.cpu + cpuNum > DEMO_CPU) {
+      return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота CPU" } } };
+    }
+    if (used.memory + memorySize > DEMO_MEMORY) {
+      return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота памяти" } } };
+    }
+    const namespace: DemoNamespace = {
+      uuid: randomBytes(16).toString("hex"),
+      name,
+      description: params.description ?? "",
+      clusterUuid: cluster.uuid,
+      clusterName: cluster.name,
+      cpuNum,
+      memorySize,
+      state: "Active",
+      createDate: Date.now(),
+    };
+    state().namespaces.set(namespace.uuid, namespace);
+    return { status: 200, payload: { inventory: namespace } };
   }
   if (method === "GET" && pathname === "/volumes") {
     return { status: 200, payload: { inventories: [...state().volumes.values()] } };
@@ -310,6 +385,19 @@ export function handleDemo(
   }
   if (volumeMatch && method === "DELETE") {
     state().volumes.delete(volumeMatch[1]);
+    return { status: 200, payload: {} };
+  }
+
+  const namespaceMatch = pathname.match(/^\/kubernetes-namespaces\/([0-9a-f]{32})$/);
+  if (namespaceMatch && method === "GET") {
+    const namespace = state().namespaces.get(namespaceMatch[1]);
+    if (!namespace) {
+      return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
+    }
+    return { status: 200, payload: { inventory: namespace } };
+  }
+  if (namespaceMatch && method === "DELETE") {
+    state().namespaces.delete(namespaceMatch[1]);
     return { status: 200, payload: {} };
   }
 
