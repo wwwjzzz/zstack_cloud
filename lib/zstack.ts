@@ -1,8 +1,19 @@
 import { createHash } from "node:crypto";
 import { handleDemo } from "./demo-cloud.ts";
-import { DEMO_ACCOUNT, DEMO_ACCOUNT_UUID, DEMO_ENDPOINT, DEMO_PASSWORD, DEMO_SESSION } from "./demo-user.ts";
+import {
+  ADMIN_ACCOUNT,
+  ADMIN_ACCOUNT_UUID,
+  ADMIN_PASSWORD,
+  ADMIN_SESSION,
+  DEMO_ACCOUNT,
+  DEMO_ACCOUNT_UUID,
+  DEMO_ENDPOINT,
+  DEMO_PASSWORD,
+  DEMO_SESSION,
+} from "./demo-user.ts";
 import { GIB, quotaFromUsages } from "./quota.ts";
 import type {
+  AdminDirectory,
   Catalog,
   DbEngine,
   DeployInput,
@@ -269,6 +280,15 @@ export class ZStackClient {
     if (!account || !password) {
       throw new ZStackError("Укажите учётную запись и пароль", 400);
     }
+    if (account === ADMIN_ACCOUNT && password === ADMIN_PASSWORD) {
+      return {
+        endpoint: DEMO_ENDPOINT,
+        sessionUuid: ADMIN_SESSION,
+        accountUuid: ADMIN_ACCOUNT_UUID,
+        accountName: account,
+        role: "admin" as const,
+      };
+    }
     if (account === DEMO_ACCOUNT) {
       if (password !== DEMO_PASSWORD) {
         throw new ZStackError("Неверная учётная запись или пароль", 401, "ID.1000");
@@ -278,6 +298,7 @@ export class ZStackClient {
         sessionUuid: DEMO_SESSION,
         accountUuid: DEMO_ACCOUNT_UUID,
         accountName: account,
+        role: "user" as const,
       };
     }
     const endpoint = normalizeEndpoint(endpointInput);
@@ -297,6 +318,68 @@ export class ZStackClient {
       sessionUuid: inventory.uuid,
       accountUuid: inventory.accountUuid ?? "",
       accountName: account,
+      role: "user" as const,
+    };
+  }
+
+  async adminDirectory(): Promise<AdminDirectory> {
+    const payload = await this.call("GET", "/admin/directory");
+    if (!payload || typeof payload !== "object") {
+      throw new ZStackError("Облако не вернуло сводку", 502);
+    }
+    const body = payload as {
+      capacity?: { cpu?: number; memory?: number; disk?: number; ceph?: number };
+      accounts?: { uuid?: string; name?: string; cpu?: number; memory?: number; disk?: number; ceph?: number }[];
+      vms?: (VmInventory & { accountUuid?: string })[];
+      volumes?: (VolumeInventory & { accountUuid?: string })[];
+      namespaces?: (NamespaceInventory & { accountUuid?: string })[];
+    };
+    const capacity = body.capacity ?? {};
+    const totals = { cpu: 0, memory: 0, disk: 0, ceph: 0 };
+    const accounts = (body.accounts ?? [])
+      .filter((account) => account.uuid && account.name)
+      .map((account) => {
+        const accountUuid = account.uuid as string;
+        const owned = (item: { accountUuid?: string }) => (item.accountUuid || DEMO_ACCOUNT_UUID) === accountUuid;
+        const services = [
+          ...(body.vms ?? []).filter(owned).map(mapVm),
+          ...(body.volumes ?? []).filter(owned).map(mapPortalVolume),
+          ...(body.namespaces ?? []).filter(owned).map(mapNamespace),
+        ].filter((service): service is VmService => service !== null);
+        const used = services.reduce(
+          (sum, service) => ({
+            cpu: sum.cpu + service.cpuNum,
+            memory: sum.memory + service.memorySize,
+            disk: sum.disk + (service.kind === "vm" ? service.diskSize : 0),
+            ceph: sum.ceph + (service.kind === "vm" ? 0 : service.diskSize),
+          }),
+          { cpu: 0, memory: 0, disk: 0, ceph: 0 },
+        );
+        totals.cpu += used.cpu;
+        totals.memory += used.memory;
+        totals.disk += used.disk;
+        totals.ceph += used.ceph;
+        return {
+          accountName: account.name as string,
+          accountUuid,
+          quota: quotaFromUsages([
+            { name: "vm.cpuNum", total: account.cpu, used: used.cpu },
+            { name: "vm.memorySize", total: account.memory, used: used.memory },
+            { name: "volume.capacity", total: account.disk, used: used.disk },
+            { name: "ceph.capacity", total: account.ceph, used: used.ceph },
+          ]),
+          services: services.sort((a, b) => createdAtValue(b.createdAt) - createdAtValue(a.createdAt)),
+        };
+      })
+      .sort((a, b) => a.accountName.localeCompare(b.accountName, "ru"));
+    return {
+      capacity: quotaFromUsages([
+        { name: "vm.cpuNum", total: capacity.cpu, used: totals.cpu },
+        { name: "vm.memorySize", total: capacity.memory, used: totals.memory },
+        { name: "volume.capacity", total: capacity.disk, used: totals.disk },
+        { name: "ceph.capacity", total: capacity.ceph, used: totals.ceph },
+      ]),
+      accounts,
     };
   }
 

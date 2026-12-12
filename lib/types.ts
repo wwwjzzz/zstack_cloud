@@ -1,8 +1,11 @@
+export type AccountRole = "admin" | "user";
+
 export type PortalSession = {
   endpoint: string;
   sessionUuid: string;
   accountName: string;
   accountUuid: string;
+  role: AccountRole;
 };
 
 export type ImageOption = {
@@ -93,6 +96,18 @@ export type VmService = {
 };
 
 export type ServiceKind = "vm" | "vm-disk";
+
+export type AdminAccount = {
+  accountName: string;
+  accountUuid: string;
+  quota: ResourceQuota;
+  services: VmService[];
+};
+
+export type AdminDirectory = {
+  capacity: ResourceQuota;
+  accounts: AdminAccount[];
+};
 
 export type DeployInput = {
   kind: ServiceKind;

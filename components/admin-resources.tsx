@@ -1,0 +1,149 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { AppFrame } from "@/components/app-frame";
+import { ApiError, api } from "@/lib/client-api";
+import type { AdminDirectory, QuotaWindow } from "@/lib/types";
+
+const RESOURCES = [
+  { key: "cpu", label: "CPU", unit: "vCPU" },
+  { key: "memoryGiB", label: "Память", unit: "ГиБ" },
+  { key: "diskGiB", label: "Диск", unit: "ГиБ" },
+  { key: "cephGiB", label: "Ceph", unit: "ГиБ" },
+] as const;
+
+export function AdminResources() {
+  const [directory, setDirectory] = useState<AdminDirectory | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api<AdminDirectory>("/api/admin/directory")
+      .then(setDirectory)
+      .catch((caught: unknown) => {
+        if (caught instanceof ApiError && caught.status !== 401) setError(caught.message);
+      });
+  }, []);
+
+  return (
+    <AppFrame>
+      <h1 className="page-title">Ресурсы</h1>
+      <p className="mt-2 text-sm text-muted">Общий объём облака и сколько уже выделено пользователям.</p>
+      {error ? (
+        <p role="alert" className="mt-4 text-sm text-danger">
+          {error}
+        </p>
+      ) : null}
+      {!directory && !error ? <p className="mt-5 text-sm text-muted">Загрузка…</p> : null}
+      {directory ? (
+        <>
+          <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {RESOURCES.map((resource) => (
+              <Diagram key={resource.key} label={resource.label} unit={resource.unit} window={directory.capacity[resource.key]} />
+            ))}
+          </div>
+          <section className="card mt-5 overflow-x-auto p-4">
+            <h2 className="text-sm font-medium text-paper">Облако</h2>
+            <table className="mt-3 w-full min-w-[32rem] text-left text-sm">
+              <thead className="text-xs text-muted">
+                <tr>
+                  <th className="py-2 pr-3 font-medium">Ресурс</th>
+                  <th className="py-2 pr-3 font-medium">Всего</th>
+                  <th className="py-2 pr-3 font-medium">Выделено</th>
+                  <th className="py-2 pr-3 font-medium">Свободно</th>
+                  <th className="py-2 font-medium">Доля</th>
+                </tr>
+              </thead>
+              <tbody>
+                {RESOURCES.map((resource) => {
+                  const window = directory.capacity[resource.key];
+                  const total = window.limit ?? 0;
+                  const free = Math.max(0, total - window.used);
+                  return (
+                    <tr key={resource.key} className="border-t border-line">
+                      <td className="py-2 pr-3 text-paper">{resource.label}</td>
+                      <td className="py-2 pr-3 font-mono text-muted">
+                        {total} {resource.unit}
+                      </td>
+                      <td className="py-2 pr-3 font-mono text-paper">
+                        {window.used} {resource.unit}
+                      </td>
+                      <td className="py-2 pr-3 font-mono text-muted">
+                        {free} {resource.unit}
+                      </td>
+                      <td className="py-2 font-mono text-muted">{share(window)}%</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </section>
+          <section className="card mt-4 overflow-x-auto p-4">
+            <h2 className="text-sm font-medium text-paper">По пользователям</h2>
+            <table className="mt-3 w-full min-w-[40rem] text-left text-sm">
+              <thead className="text-xs text-muted">
+                <tr>
+                  <th className="py-2 pr-3 font-medium">Пользователь</th>
+                  <th className="py-2 pr-3 font-medium">Услуг</th>
+                  <th className="py-2 pr-3 font-medium">CPU</th>
+                  <th className="py-2 pr-3 font-medium">Память</th>
+                  <th className="py-2 pr-3 font-medium">Диск</th>
+                  <th className="py-2 font-medium">Ceph</th>
+                </tr>
+              </thead>
+              <tbody>
+                {directory.accounts.map((account) => (
+                  <tr key={account.accountUuid} className="border-t border-line">
+                    <td className="py-2 pr-3 text-paper">{account.accountName}</td>
+                    <td className="py-2 pr-3 font-mono text-muted">{account.services.length}</td>
+                    <td className="py-2 pr-3 font-mono text-muted">{pair(account.quota.cpu)}</td>
+                    <td className="py-2 pr-3 font-mono text-muted">{pair(account.quota.memoryGiB)}</td>
+                    <td className="py-2 pr-3 font-mono text-muted">{pair(account.quota.diskGiB)}</td>
+                    <td className="py-2 font-mono text-muted">{pair(account.quota.cephGiB)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        </>
+      ) : null}
+    </AppFrame>
+  );
+}
+
+function Diagram({ label, unit, window }: { label: string; unit: string; window: QuotaWindow }) {
+  const ratio = share(window);
+  return (
+    <article className="card flex flex-col items-center px-3 py-4">
+      <h2 className="text-sm text-paper">{label}</h2>
+      <div
+        className="relative mt-3 size-28"
+        role="img"
+        aria-label={`${label}: выделено ${window.used} из ${window.limit ?? "без лимита"} ${unit}`}
+      >
+        <div
+          className="size-full rounded-full"
+          style={{
+            background: `conic-gradient(#2c7478 0deg ${ratio * 3.6}deg, #c5e0e1 ${ratio * 3.6}deg 360deg)`,
+          }}
+        />
+        <div className="absolute inset-[0.7rem] flex items-center justify-center rounded-full bg-panel">
+          <span className="font-mono text-sm text-paper">{ratio}%</span>
+        </div>
+      </div>
+      <p className="mt-3 text-center font-mono text-sm text-paper">
+        {window.used}
+        <span className="text-muted"> / {window.limit ?? "∞"}</span>
+      </p>
+      <p className="text-xs text-muted">{unit}</p>
+    </article>
+  );
+}
+
+function share(window: QuotaWindow): number {
+  if (!window.limit || window.limit <= 0) return 0;
+  return Math.min(100, Math.round((window.used / window.limit) * 100));
+}
+
+function pair(window: QuotaWindow): string {
+  return `${window.used}/${window.limit ?? "∞"}`;
+}

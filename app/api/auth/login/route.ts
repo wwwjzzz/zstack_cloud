@@ -19,6 +19,7 @@ export async function POST(request: Request) {
     const response = NextResponse.json({
       accountName: session.accountName,
       endpoint: session.endpoint,
+      role: session.role,
     });
     response.cookies.set(SESSION_COOKIE, seal(session), sessionCookieOptions());
     return response;

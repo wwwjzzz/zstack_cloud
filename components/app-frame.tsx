@@ -6,13 +6,18 @@ import { useEffect, useState } from "react";
 import { api, setUnauthorizedHandler } from "@/lib/client-api";
 import { DEMO_ENDPOINT } from "@/lib/demo-user";
 
-const LINKS = [
+const USER_LINKS = [
   { href: "/", label: "Обзор" },
   { href: "/catalog", label: "Каталог" },
   { href: "/services", label: "Услуги" },
 ];
 
-type Me = { accountName: string; endpoint: string };
+const ADMIN_LINKS = [
+  { href: "/admin", label: "Пользователи" },
+  { href: "/admin/resources", label: "Ресурсы" },
+];
+
+type Me = { accountName: string; endpoint: string; role?: "admin" | "user" };
 
 export function AppFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -33,6 +38,7 @@ export function AppFrame({ children }: { children: React.ReactNode }) {
   }
 
   const cloud = me?.endpoint === DEMO_ENDPOINT ? "Локальное облако" : me?.endpoint;
+  const links = me?.role === "admin" ? ADMIN_LINKS : USER_LINKS;
 
   return (
     <div className="min-h-full">
@@ -47,8 +53,8 @@ export function AppFrame({ children }: { children: React.ReactNode }) {
             </button>
           </div>
           <nav className="flex gap-1">
-            {LINKS.map((link) => {
-              const active = pathname === link.href;
+            {links.map((link) => {
+              const active = link.href === "/admin" ? pathname === "/admin" : pathname === link.href;
               return (
                 <Link
                   key={link.href}

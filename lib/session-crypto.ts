@@ -40,6 +40,7 @@ export function openSession(token: string | undefined): PortalSession | null {
       sessionUuid: data.sessionUuid,
       accountName: data.accountName,
       accountUuid: data.accountUuid,
+      role: data.role === "admin" ? "admin" : "user",
     };
   } catch {
     return null;

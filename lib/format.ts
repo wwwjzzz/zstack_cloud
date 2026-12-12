@@ -19,6 +19,14 @@ export function stateLabel(state: string): string {
   return STATES[state] ?? state;
 }
 
+export function serviceKindLabel(kind: string): string {
+  if (kind === "vm") return "Сервер";
+  if (kind === "database") return "База данных";
+  if (kind === "ceph") return "Ceph";
+  if (kind === "namespace") return "Namespace";
+  return kind;
+}
+
 export function engineLabel(engine: string | undefined): string {
   if (engine === "postgresql") return "PostgreSQL";
   if (engine === "clickhouse") return "ClickHouse";

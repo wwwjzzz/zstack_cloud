@@ -17,8 +17,14 @@ export function proxy(request: NextRequest) {
   if (!session && pathname !== "/login") {
     return NextResponse.redirect(new URL("/login", request.url));
   }
-  if (session && pathname === "/login") {
+  if (session?.role === "admin" && (pathname === "/" || pathname.startsWith("/catalog") || pathname.startsWith("/services") || pathname.startsWith("/deploy"))) {
+    return NextResponse.redirect(new URL("/admin", request.url));
+  }
+  if (session && session.role !== "admin" && pathname.startsWith("/admin")) {
     return NextResponse.redirect(new URL("/", request.url));
+  }
+  if (session && pathname === "/login") {
+    return NextResponse.redirect(new URL(session.role === "admin" ? "/admin" : "/", request.url));
   }
   return NextResponse.next();
 }

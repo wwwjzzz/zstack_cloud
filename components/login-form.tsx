@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/client-api";
-import { DEMO_ACCOUNT, DEMO_ENDPOINT, DEMO_PASSWORD } from "@/lib/demo-user";
+import { ADMIN_ACCOUNT, ADMIN_PASSWORD, DEMO_ACCOUNT, DEMO_ENDPOINT, DEMO_PASSWORD } from "@/lib/demo-user";
 
 export function LoginForm() {
   const router = useRouter();
@@ -27,7 +27,7 @@ export function LoginForm() {
     setError("");
     setPending(true);
     try {
-      await api("/api/auth/login", {
+      const session = await api<{ role?: string }>("/api/auth/login", {
         method: "POST",
         body: JSON.stringify({
           endpoint: nextEndpoint,
@@ -37,7 +37,7 @@ export function LoginForm() {
       });
       localStorage.setItem("zstack.endpoint", nextEndpoint);
       localStorage.setItem("zstack.account", nextAccount);
-      router.replace("/");
+      router.replace(session.role === "admin" ? "/admin" : "/");
       router.refresh();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "Не удалось войти");
@@ -104,7 +104,15 @@ export function LoginForm() {
       >
         Тестовый вход
       </button>
-      <p className="text-xs text-muted">Без облака: учётная запись demo, пароль demo.</p>
+      <button
+        type="button"
+        disabled={pending}
+        className="btn-ghost"
+        onClick={() => void signIn(DEMO_ENDPOINT, ADMIN_ACCOUNT, ADMIN_PASSWORD)}
+      >
+        Вход администратора
+      </button>
+      <p className="text-xs text-muted">Пользователь demo / demo. Администратор admin / admin.</p>
     </form>
   );
 }

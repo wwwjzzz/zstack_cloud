@@ -1,10 +1,24 @@
 import { randomBytes } from "node:crypto";
-import { DEMO_ACCOUNT_UUID, DEMO_SESSION } from "./demo-user.ts";
+import { ADMIN_ACCOUNT_UUID, ADMIN_SESSION, DEMO_ACCOUNT_UUID, DEMO_SESSION } from "./demo-user.ts";
 
+const GIB = 1024 ** 3;
 const DEMO_CPU = 8;
-const DEMO_MEMORY = 16 * 1024 ** 3;
-const DEMO_DISK = 200 * 1024 ** 3;
-const DEMO_CEPH = 100 * 1024 ** 3;
+const DEMO_MEMORY = 16 * GIB;
+const DEMO_DISK = 200 * GIB;
+const DEMO_CEPH = 100 * GIB;
+const CLOUD_CPU = 32;
+const CLOUD_MEMORY = 64 * GIB;
+const CLOUD_DISK = 1000 * GIB;
+const CLOUD_CEPH = 400 * GIB;
+
+const LAB_ACCOUNT_UUID = "6".repeat(32);
+const BILLING_ACCOUNT_UUID = "7".repeat(32);
+
+const ACCOUNTS = [
+  { uuid: DEMO_ACCOUNT_UUID, name: "demo", cpu: DEMO_CPU, memory: DEMO_MEMORY, disk: DEMO_DISK, ceph: DEMO_CEPH },
+  { uuid: LAB_ACCOUNT_UUID, name: "lab", cpu: 4, memory: 8 * GIB, disk: 80 * GIB, ceph: 40 * GIB },
+  { uuid: BILLING_ACCOUNT_UUID, name: "billing", cpu: 16, memory: 32 * GIB, disk: 400 * GIB, ceph: 150 * GIB },
+];
 
 type DemoVm = {
   uuid: string;
@@ -20,6 +34,7 @@ type DemoVm = {
   createDate: number;
   vmNics: { ip: string; mac: string; l3NetworkUuid: string }[];
   allVolumes: { type: string; size: number }[];
+  accountUuid?: string;
 };
 
 type DemoVolume = {
@@ -32,6 +47,7 @@ type DemoVolume = {
   status: string;
   primaryStorageUuid: string;
   createDate: number;
+  accountUuid?: string;
 };
 
 type DemoNamespace = {
@@ -44,6 +60,7 @@ type DemoNamespace = {
   memorySize: number;
   state: string;
   createDate: number;
+  accountUuid?: string;
 };
 
 type DemoState = {
@@ -51,6 +68,7 @@ type DemoState = {
   volumes: Map<string, DemoVolume>;
   namespaces: Map<string, DemoNamespace>;
   nextIp: number;
+  tenantsReady?: boolean;
 };
 
 const images = [
@@ -141,20 +159,96 @@ function state(): DemoState {
   if (!globalStore.__zstackDemo.namespaces) {
     globalStore.__zstackDemo.namespaces = new Map();
   }
+  ensureTenants(globalStore.__zstackDemo);
   return globalStore.__zstackDemo;
 }
 
-function usedResources() {
+function ownerOf(item: { accountUuid?: string }): string {
+  return item.accountUuid || DEMO_ACCOUNT_UUID;
+}
+
+function usedResources(accountUuid?: string) {
   const cloud = state();
-  const vms = [...cloud.vms.values()];
-  const namespaces = [...cloud.namespaces.values()];
+  const match = (item: { accountUuid?: string }) => !accountUuid || ownerOf(item) === accountUuid;
+  const vms = [...cloud.vms.values()].filter(match);
+  const namespaces = [...cloud.namespaces.values()].filter(match);
+  const volumes = [...cloud.volumes.values()].filter(match);
   return {
     cpu: vms.reduce((sum, vm) => sum + vm.cpuNum, 0) + namespaces.reduce((sum, item) => sum + item.cpuNum, 0),
     memory:
       vms.reduce((sum, vm) => sum + vm.memorySize, 0) + namespaces.reduce((sum, item) => sum + item.memorySize, 0),
     disk: vms.reduce((sum, vm) => sum + (vm.rootDiskSize ?? 0) + (vm.dataDiskSize ?? 0), 0),
-    ceph: [...cloud.volumes.values()].reduce((sum, volume) => sum + volume.size, 0),
+    ceph: volumes.reduce((sum, volume) => sum + volume.size, 0),
   };
+}
+
+function ensureTenants(cloud: DemoState) {
+  if (cloud.tenantsReady) return;
+  if (!cloud.vms.has("8".repeat(32))) {
+    cloud.vms.set("8".repeat(32), {
+      uuid: "8".repeat(32),
+      name: "lab-web",
+      description: "",
+      state: "Running",
+      type: "UserVm",
+      cpuNum: 2,
+      memorySize: 4 * GIB,
+      rootDiskSize: 20 * GIB,
+      dataDiskSize: 0,
+      imageUuid: "a".repeat(32),
+      createDate: Date.now() - 86_400_000,
+      accountUuid: LAB_ACCOUNT_UUID,
+      allVolumes: [{ type: "Root", size: 20 * GIB }],
+      vmNics: [{ ip: "10.1.0.10", mac: "fa:16:3e:00:01:10", l3NetworkUuid: "e".repeat(32) }],
+    });
+  }
+  if (!cloud.volumes.has("81000000000000000000000000000000")) {
+    cloud.volumes.set("81000000000000000000000000000000", {
+      uuid: "81000000000000000000000000000000",
+      name: "lab-data",
+      description: "portal-ceph\u001fceph-data\u001f",
+      size: 10 * GIB,
+      type: "Data",
+      state: "Enabled",
+      status: "Ready",
+      primaryStorageUuid: "3".repeat(32),
+      createDate: Date.now() - 80_000_000,
+      accountUuid: LAB_ACCOUNT_UUID,
+    });
+  }
+  if (!cloud.vms.has("71000000000000000000000000000000")) {
+    cloud.vms.set("71000000000000000000000000000000", {
+      uuid: "71000000000000000000000000000000",
+      name: "ledger",
+      description: "",
+      state: "Stopped",
+      type: "UserVm",
+      cpuNum: 4,
+      memorySize: 8 * GIB,
+      rootDiskSize: 60 * GIB,
+      dataDiskSize: 0,
+      imageUuid: "a".repeat(32),
+      createDate: Date.now() - 70_000_000,
+      accountUuid: BILLING_ACCOUNT_UUID,
+      allVolumes: [{ type: "Root", size: 60 * GIB }],
+      vmNics: [{ ip: "10.2.0.10", mac: "fa:16:3e:00:02:10", l3NetworkUuid: "e".repeat(32) }],
+    });
+  }
+  if (!cloud.namespaces.has("72000000000000000000000000000000")) {
+    cloud.namespaces.set("72000000000000000000000000000000", {
+      uuid: "72000000000000000000000000000000",
+      name: "invoices",
+      description: "",
+      clusterUuid: "4".repeat(32),
+      clusterName: "k8s-prod",
+      cpuNum: 2,
+      memorySize: 4 * GIB,
+      state: "Active",
+      createDate: Date.now() - 60_000_000,
+      accountUuid: BILLING_ACCOUNT_UUID,
+    });
+  }
+  cloud.tenantsReady = true;
 }
 
 export function handleDemo(
@@ -174,12 +268,35 @@ export function handleDemo(
     };
   }
 
-  if (sessionUuid !== DEMO_SESSION) {
+  const accountUuid =
+    sessionUuid === DEMO_SESSION ? DEMO_ACCOUNT_UUID : sessionUuid === ADMIN_SESSION ? ADMIN_ACCOUNT_UUID : null;
+  if (!accountUuid) {
     return { status: 401, payload: { error: { code: "ID.1001", description: "Session expired" } } };
   }
 
   if (method === "DELETE" && pathname.startsWith("/accounts/sessions/")) {
     return { status: 200, payload: {} };
+  }
+
+  if (method === "GET" && pathname === "/admin/directory") {
+    if (sessionUuid !== ADMIN_SESSION) {
+      return { status: 403, payload: { error: { code: "SYS.1002", description: "Недостаточно прав" } } };
+    }
+    const cloud = state();
+    return {
+      status: 200,
+      payload: {
+        capacity: { cpu: CLOUD_CPU, memory: CLOUD_MEMORY, disk: CLOUD_DISK, ceph: CLOUD_CEPH },
+        accounts: ACCOUNTS,
+        vms: [...cloud.vms.values()],
+        volumes: [...cloud.volumes.values()],
+        namespaces: [...cloud.namespaces.values()],
+      },
+    };
+  }
+
+  if (sessionUuid === ADMIN_SESSION) {
+    return { status: 403, payload: { error: { code: "SYS.1002", description: "Недостаточно прав" } } };
   }
   if (method === "GET" && pathname === "/images") {
     return { status: 200, payload: { inventories: images } };
@@ -203,7 +320,10 @@ export function handleDemo(
     return { status: 200, payload: { inventories: kubernetesClusters } };
   }
   if (method === "GET" && pathname === "/kubernetes-namespaces") {
-    return { status: 200, payload: { inventories: [...state().namespaces.values()] } };
+    return {
+      status: 200,
+      payload: { inventories: [...state().namespaces.values()].filter((item) => ownerOf(item) === accountUuid) },
+    };
   }
   if (method === "POST" && pathname === "/kubernetes-namespaces") {
     const params = (record.params ?? {}) as {
@@ -229,11 +349,12 @@ export function handleDemo(
     }
     const cpuNum = params.cpuNum ?? 1;
     const memorySize = params.memorySize ?? 1024 ** 3;
-    const used = usedResources();
-    if (used.cpu + cpuNum > DEMO_CPU) {
+    const limits = ACCOUNTS.find((item) => item.uuid === accountUuid) ?? ACCOUNTS[0];
+    const used = usedResources(accountUuid);
+    if (used.cpu + cpuNum > limits.cpu) {
       return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота CPU" } } };
     }
-    if (used.memory + memorySize > DEMO_MEMORY) {
+    if (used.memory + memorySize > limits.memory) {
       return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота памяти" } } };
     }
     const namespace: DemoNamespace = {
@@ -246,12 +367,16 @@ export function handleDemo(
       memorySize,
       state: "Active",
       createDate: Date.now(),
+      accountUuid,
     };
     state().namespaces.set(namespace.uuid, namespace);
     return { status: 200, payload: { inventory: namespace } };
   }
   if (method === "GET" && pathname === "/volumes") {
-    return { status: 200, payload: { inventories: [...state().volumes.values()] } };
+    return {
+      status: 200,
+      payload: { inventories: [...state().volumes.values()].filter((item) => ownerOf(item) === accountUuid) },
+    };
   }
   if (method === "POST" && pathname === "/volumes/data") {
     const params = (record.params ?? {}) as {
@@ -261,8 +386,9 @@ export function handleDemo(
       primaryStorageUuid?: string;
     };
     const size = params.diskSize ?? 0;
-    const used = usedResources();
-    if (used.ceph + size > DEMO_CEPH) {
+    const limits = ACCOUNTS.find((item) => item.uuid === accountUuid) ?? ACCOUNTS[0];
+    const used = usedResources(accountUuid);
+    if (used.ceph + size > limits.ceph) {
       return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота Ceph" } } };
     }
     const volume: DemoVolume = {
@@ -275,26 +401,35 @@ export function handleDemo(
       status: "Ready",
       primaryStorageUuid: params.primaryStorageUuid ?? cephPools[0].uuid,
       createDate: Date.now(),
+      accountUuid,
     };
     state().volumes.set(volume.uuid, volume);
     return { status: 200, payload: { inventory: volume } };
   }
-  if (method === "GET" && /^\/accounts\/quota\/[0-9a-f]{32}\/usages$/.test(pathname)) {
-    const used = usedResources();
+  const quotaMatch = pathname.match(/^\/accounts\/quota\/([0-9a-f]{32})\/usages$/);
+  if (method === "GET" && quotaMatch) {
+    if (quotaMatch[1] !== accountUuid) {
+      return { status: 403, payload: { error: { code: "SYS.1002", description: "Недостаточно прав" } } };
+    }
+    const limits = ACCOUNTS.find((item) => item.uuid === accountUuid) ?? ACCOUNTS[0];
+    const used = usedResources(accountUuid);
     return {
       status: 200,
       payload: {
         usages: [
-          { name: "vm.cpuNum", total: DEMO_CPU, used: used.cpu },
-          { name: "vm.memorySize", total: DEMO_MEMORY, used: used.memory },
-          { name: "volume.capacity", total: DEMO_DISK, used: used.disk },
-          { name: "ceph.capacity", total: DEMO_CEPH, used: used.ceph },
+          { name: "vm.cpuNum", total: limits.cpu, used: used.cpu },
+          { name: "vm.memorySize", total: limits.memory, used: used.memory },
+          { name: "volume.capacity", total: limits.disk, used: used.disk },
+          { name: "ceph.capacity", total: limits.ceph, used: used.ceph },
         ],
       },
     };
   }
   if (method === "GET" && pathname === "/vm-instances") {
-    return { status: 200, payload: { inventories: [...state().vms.values()] } };
+    return {
+      status: 200,
+      payload: { inventories: [...state().vms.values()].filter((item) => ownerOf(item) === accountUuid) },
+    };
   }
 
   if (method === "POST" && pathname === "/vm-instances") {
@@ -312,14 +447,15 @@ export function handleDemo(
     const memorySize = params.memorySize ?? 1024 ** 3;
     const rootDiskSize = params.rootDiskSize ?? 10 * 1024 ** 3;
     const dataDiskSize = params.dataDiskSizes?.[0] ?? 0;
-    const used = usedResources();
-    if (used.cpu + cpuNum > DEMO_CPU) {
+    const limits = ACCOUNTS.find((item) => item.uuid === accountUuid) ?? ACCOUNTS[0];
+    const used = usedResources(accountUuid);
+    if (used.cpu + cpuNum > limits.cpu) {
       return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота CPU" } } };
     }
-    if (used.memory + memorySize > DEMO_MEMORY) {
+    if (used.memory + memorySize > limits.memory) {
       return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота памяти" } } };
     }
-    if (used.disk + rootDiskSize + dataDiskSize > DEMO_DISK) {
+    if (used.disk + rootDiskSize + dataDiskSize > limits.disk) {
       return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота диска" } } };
     }
     const cloud = state();
@@ -346,6 +482,7 @@ export function handleDemo(
           l3NetworkUuid: params.l3NetworkUuids?.[0] ?? networks[0].uuid,
         },
       ],
+      accountUuid,
     };
     cloud.vms.set(vm.uuid, vm);
     return { status: 200, payload: { inventory: vm } };
@@ -354,7 +491,7 @@ export function handleDemo(
   const actionMatch = pathname.match(/^\/vm-instances\/([0-9a-f]{32})\/actions$/);
   if (actionMatch && method === "PUT") {
     const vm = state().vms.get(actionMatch[1]);
-    if (!vm) {
+    if (!vm || ownerOf(vm) !== accountUuid) {
       return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
     }
     if ("startVmInstance" in record) vm.state = "Running";
@@ -365,12 +502,16 @@ export function handleDemo(
   const vmMatch = pathname.match(/^\/vm-instances\/([0-9a-f]{32})$/);
   if (vmMatch && method === "GET") {
     const vm = state().vms.get(vmMatch[1]);
-    if (!vm) {
+    if (!vm || ownerOf(vm) !== accountUuid) {
       return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
     }
     return { status: 200, payload: { inventory: vm } };
   }
   if (vmMatch && method === "DELETE") {
+    const vm = state().vms.get(vmMatch[1]);
+    if (!vm || ownerOf(vm) !== accountUuid) {
+      return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
+    }
     state().vms.delete(vmMatch[1]);
     return { status: 200, payload: {} };
   }
@@ -378,12 +519,16 @@ export function handleDemo(
   const volumeMatch = pathname.match(/^\/volumes\/([0-9a-f]{32})$/);
   if (volumeMatch && method === "GET") {
     const volume = state().volumes.get(volumeMatch[1]);
-    if (!volume) {
+    if (!volume || ownerOf(volume) !== accountUuid) {
       return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
     }
     return { status: 200, payload: { inventory: volume } };
   }
   if (volumeMatch && method === "DELETE") {
+    const volume = state().volumes.get(volumeMatch[1]);
+    if (!volume || ownerOf(volume) !== accountUuid) {
+      return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
+    }
     state().volumes.delete(volumeMatch[1]);
     return { status: 200, payload: {} };
   }
@@ -391,12 +536,16 @@ export function handleDemo(
   const namespaceMatch = pathname.match(/^\/kubernetes-namespaces\/([0-9a-f]{32})$/);
   if (namespaceMatch && method === "GET") {
     const namespace = state().namespaces.get(namespaceMatch[1]);
-    if (!namespace) {
+    if (!namespace || ownerOf(namespace) !== accountUuid) {
       return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
     }
     return { status: 200, payload: { inventory: namespace } };
   }
   if (namespaceMatch && method === "DELETE") {
+    const namespace = state().namespaces.get(namespaceMatch[1]);
+    if (!namespace || ownerOf(namespace) !== accountUuid) {
+      return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
+    }
     state().namespaces.delete(namespaceMatch[1]);
     return { status: 200, payload: {} };
   }

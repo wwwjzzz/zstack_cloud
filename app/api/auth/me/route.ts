@@ -7,5 +7,6 @@ export async function GET() {
   return NextResponse.json({
     accountName: gate.session.accountName,
     endpoint: gate.session.endpoint,
+    role: gate.session.role,
   });
 }

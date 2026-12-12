@@ -138,6 +138,29 @@ test("demo user signs in and creates a virtual machine without ZStack", async ()
   const afterNamespace = await client.listCatalog();
   assert.equal(afterNamespace.quota.cpu.used, 0);
   assert.equal(afterNamespace.quota.memoryGiB.used, 0);
+
+  const admin = await ZStackClient.login("http://10.0.0.1", "admin", "admin");
+  assert.equal(admin.role, "admin");
+  const adminClient = new ZStackClient(admin.endpoint, admin.sessionUuid, admin.accountUuid);
+  const directory = await adminClient.adminDirectory();
+  assert.equal(directory.capacity.cpu.limit, 32);
+  assert.equal(directory.capacity.memoryGiB.limit, 64);
+  assert.deepEqual(
+    directory.accounts.map((account) => account.accountName),
+    ["billing", "demo", "lab"],
+  );
+  const lab = directory.accounts.find((account) => account.accountName === "lab");
+  assert.equal(lab?.quota.cpu.limit, 4);
+  assert.equal(lab?.quota.cpu.used, 2);
+  assert.equal(lab?.services.some((service) => service.name === "lab-web"), true);
+  const billing = directory.accounts.find((account) => account.accountName === "billing");
+  assert.equal(
+    billing?.services.some((service) => service.kind === "namespace" && service.name === "invoices"),
+    true,
+  );
+  const demoAccount = directory.accounts.find((account) => account.accountName === "demo");
+  assert.equal(demoAccount?.quota.cpu.used, 0);
+  assert.equal(directory.capacity.cpu.used, 8);
 });
 
 test("endpoint accepts a management node origin and rejects other schemes", () => {
