@@ -1,0 +1,496 @@
+import { createHash } from "node:crypto";
+import { handleDemo } from "./demo-cloud.ts";
+import { DEMO_ACCOUNT, DEMO_ACCOUNT_UUID, DEMO_ENDPOINT, DEMO_PASSWORD, DEMO_SESSION } from "./demo-user.ts";
+import { GIB, quotaFromUsages } from "./quota.ts";
+import type {
+  Catalog,
+  DeployInput,
+  DiskOption,
+  ImageOption,
+  NetworkOption,
+  OfferingOption,
+  VmService,
+} from "./types";
+
+const API_PREFIX = "/zstack/v1";
+const UUID_RE = /^[0-9a-f]{32}$/i;
+
+export class ZStackError extends Error {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = "ZStackError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export class ZStackPending extends Error {
+  readonly jobUuid: string;
+
+  constructor(jobUuid: string) {
+    super(
+      "Операция принята облаком и ещё выполняется. Обновите список услуг через минуту.",
+    );
+    this.name = "ZStackPending";
+    this.jobUuid = jobUuid;
+  }
+}
+
+type ErrorBody = {
+  error?: {
+    code?: string;
+    description?: string;
+    details?: string;
+  };
+};
+
+type VmNic = { ip?: string };
+type VmVolume = { size?: number };
+
+type VmInventory = {
+  uuid?: string;
+  name?: string;
+  description?: string;
+  state?: string;
+  type?: string;
+  cpuNum?: number;
+  memorySize?: number;
+  imageUuid?: string;
+  createDate?: string | number;
+  vmNics?: VmNic[];
+  allVolumes?: VmVolume[];
+};
+
+export function sha512Password(password: string): string {
+  return createHash("sha512").update(password, "utf8").digest("hex");
+}
+
+export function normalizeEndpoint(input: string): string {
+  const trimmed = input.trim();
+  if (!trimmed) {
+    throw new ZStackError("Укажите адрес узла управления", 400);
+  }
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
+    throw new ZStackError("Адрес должен начинаться с http:// или https://", 400);
+  }
+  const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  let url: URL;
+  try {
+    url = new URL(withProtocol);
+  } catch {
+    throw new ZStackError("Адрес узла управления указан неверно", 400);
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new ZStackError("Адрес должен начинаться с http:// или https://", 400);
+  }
+  if (url.username || url.password) {
+    throw new ZStackError("Не вставляйте логин и пароль в адрес узла", 400);
+  }
+  if (!url.hostname) {
+    throw new ZStackError("Адрес узла управления указан неверно", 400);
+  }
+  return url.origin;
+}
+
+function assertUuid(value: string, label: string) {
+  if (!UUID_RE.test(value)) {
+    throw new ZStackError(`${label} указан неверно`, 400);
+  }
+}
+
+function isErrorBody(payload: unknown): payload is ErrorBody {
+  return Boolean(
+    payload &&
+      typeof payload === "object" &&
+      "error" in payload &&
+      (payload as ErrorBody).error &&
+      typeof (payload as ErrorBody).error === "object",
+  );
+}
+
+function messageFrom(status: number, payload: unknown): { message: string; code?: string } {
+  if (isErrorBody(payload) && payload.error) {
+    const text = payload.error.description || payload.error.details;
+    return {
+      message: text || `Узел управления ответил с кодом ${status}`,
+      code: payload.error.code,
+    };
+  }
+  return { message: `Узел управления ответил с кодом ${status}` };
+}
+
+function inventoriesOf<T>(payload: unknown): T[] {
+  if (Array.isArray(payload)) return payload as T[];
+  if (payload && typeof payload === "object" && "inventories" in payload) {
+    const list = (payload as { inventories?: unknown }).inventories;
+    if (Array.isArray(list)) return list as T[];
+  }
+  return [];
+}
+
+function inventoryOf<T>(payload: unknown): T | null {
+  if (payload && typeof payload === "object" && "inventory" in payload) {
+    const inventory = (payload as { inventory?: unknown }).inventory;
+    if (inventory && typeof inventory === "object") return inventory as T;
+  }
+  return null;
+}
+
+function jobUuidFrom(location: string): string | null {
+  const match = location.match(/api-jobs\/([0-9a-f]{32})/i);
+  return match?.[1] ?? null;
+}
+
+function mapVm(vm: VmInventory): VmService | null {
+  if (!vm.uuid || !vm.name) return null;
+  const ips = (vm.vmNics ?? [])
+    .map((nic) => nic.ip)
+    .filter((ip): ip is string => Boolean(ip));
+  return {
+    uuid: vm.uuid,
+    name: vm.name,
+    description: vm.description ?? "",
+    state: vm.state ?? "Unknown",
+    cpuNum: vm.cpuNum ?? 0,
+    memorySize: vm.memorySize ?? 0,
+    ips,
+    diskSize: (vm.allVolumes ?? []).reduce((sum, volume) => sum + (volume.size ?? 0), 0),
+    createdAt: vm.createDate ?? null,
+    imageUuid: vm.imageUuid ?? null,
+  };
+}
+
+async function readPayload(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+export class ZStackClient {
+  private readonly endpoint: string;
+  private readonly sessionUuid: string | null;
+  private readonly accountUuid: string;
+
+  constructor(endpoint: string, sessionUuid: string | null, accountUuid = "") {
+    this.endpoint = endpoint;
+    this.sessionUuid = sessionUuid;
+    this.accountUuid = accountUuid;
+  }
+
+  static async login(endpointInput: string, accountName: string, password: string) {
+    const account = accountName.trim();
+    if (!account || !password) {
+      throw new ZStackError("Укажите учётную запись и пароль", 400);
+    }
+    if (account === DEMO_ACCOUNT) {
+      if (password !== DEMO_PASSWORD) {
+        throw new ZStackError("Неверная учётная запись или пароль", 401, "ID.1000");
+      }
+      return {
+        endpoint: DEMO_ENDPOINT,
+        sessionUuid: DEMO_SESSION,
+        accountUuid: DEMO_ACCOUNT_UUID,
+        accountName: account,
+      };
+    }
+    const endpoint = normalizeEndpoint(endpointInput);
+    const client = new ZStackClient(endpoint, null);
+    const payload = await client.call("PUT", "/accounts/login", {
+      logInByAccount: {
+        accountName: account,
+        password: sha512Password(password),
+      },
+    });
+    const inventory = inventoryOf<{ uuid?: string; accountUuid?: string }>(payload);
+    if (!inventory?.uuid) {
+      throw new ZStackError("ZStack не вернул сессию", 502);
+    }
+    return {
+      endpoint,
+      sessionUuid: inventory.uuid,
+      accountUuid: inventory.accountUuid ?? "",
+      accountName: account,
+    };
+  }
+
+  async logout(): Promise<void> {
+    if (!this.sessionUuid) return;
+    try {
+      await this.raw("DELETE", `/accounts/sessions/${this.sessionUuid}`, undefined, 8000);
+    } catch {
+      // Local sign-out still proceeds when the management node is unreachable.
+    }
+  }
+
+  async listCatalog(): Promise<Catalog> {
+    const [images, offerings, networks, disks] = await Promise.all([
+      this.query<ImageRecord>("/images", ["state=Enabled", "status=Ready"]),
+      this.query<OfferingRecord>("/instance-offerings", ["state=Enabled"]),
+      this.query<NetworkRecord>("/l3-networks", ["state=Enabled"]),
+      this.query<DiskRecord>("/disk-offerings", ["state=Enabled"]),
+    ]);
+
+    return {
+      images: images
+        .filter((image) => image.system !== true && image.mediaType !== "DataVolumeTemplate")
+        .map((image) => ({
+          uuid: image.uuid,
+          name: image.name,
+          platform: image.platform || "Other",
+          mediaType: image.mediaType || "",
+          format: image.format || "",
+          size: image.size ?? 0,
+        }))
+        .sort(byName),
+      quota: quotaFromUsages(await this.quotaUsages()),
+      offerings: offerings
+        .filter((offering) => !offering.type || offering.type === "UserVm")
+        .map((offering) => ({
+          uuid: offering.uuid,
+          name: offering.name,
+          cpuNum: offering.cpuNum ?? 0,
+          memorySize: offering.memorySize ?? 0,
+        }))
+        .sort(byName),
+      networks: networks
+        .filter((network) => network.system !== true && network.category !== "System")
+        .map((network) => ({
+          uuid: network.uuid,
+          name: network.name,
+          category: network.category || "",
+        }))
+        .sort(byName),
+      disks: disks
+        .map((disk) => ({
+          uuid: disk.uuid,
+          name: disk.name,
+          diskSize: disk.diskSize ?? 0,
+        }))
+        .sort(byName),
+    };
+  }
+
+  async listServices(): Promise<VmService[]> {
+    const vms = await this.query<VmInventory>("/vm-instances", ["type=UserVm", "state!=Destroyed"], {
+      limit: "100",
+      sort: "-createDate",
+    });
+    return vms
+      .map(mapVm)
+      .filter((vm): vm is VmService => vm !== null)
+      .filter((vm) => vm.state !== "Destroyed" && vm.state !== "Expunging");
+  }
+
+  async deploy(input: DeployInput): Promise<VmService> {
+    const name = input.name.trim();
+    if (!name || name.length > 255) {
+      throw new ZStackError("Укажите имя сервера короче 255 символов", 400);
+    }
+    const description = (input.description ?? "").trim();
+    if (description.length > 2048) {
+      throw new ZStackError("Описание слишком длинное", 400);
+    }
+    assertUuid(input.imageUuid, "Образ");
+    assertUuid(input.l3NetworkUuid, "Сеть");
+    const cpuNum = wholeNumber(input.cpuNum, "Количество CPU");
+    const memoryGiB = wholeNumber(input.memoryGiB, "Память");
+    const diskGiB = wholeNumber(input.diskGiB, "Размер диска");
+    const dataDiskGiB = input.kind === "vm-disk" ? wholeNumber(input.dataDiskGiB, "Диск данных") : 0;
+
+    const catalog = await this.listCatalog();
+    const image = catalog.images.find((item) => item.uuid === input.imageUuid);
+    const network = catalog.networks.find((item) => item.uuid === input.l3NetworkUuid);
+    if (!image) throw new ZStackError("Образ не найден среди доступных", 400);
+    if (!network) throw new ZStackError("Сеть не найдена среди доступных", 400);
+    assertWithinQuota(cpuNum, catalog.quota.cpu.remaining, "CPU", "vCPU");
+    assertWithinQuota(memoryGiB, catalog.quota.memoryGiB.remaining, "памяти", "ГиБ");
+    assertWithinQuota(diskGiB + dataDiskGiB, catalog.quota.diskGiB.remaining, "диска", "ГиБ");
+
+    const params: Record<string, unknown> = {
+      name,
+      imageUuid: input.imageUuid,
+      l3NetworkUuids: [input.l3NetworkUuid],
+      defaultL3NetworkUuid: input.l3NetworkUuid,
+      type: "UserVm",
+      strategy: "InstantStart",
+      cpuNum,
+      memorySize: memoryGiB * GIB,
+      rootDiskSize: diskGiB * GIB,
+    };
+    if (catalog.offerings[0]) params.instanceOfferingUuid = catalog.offerings[0].uuid;
+    if (description) params.description = description;
+    if (dataDiskGiB > 0) params.dataDiskSizes = [dataDiskGiB * GIB];
+
+    const payload = await this.call("POST", "/vm-instances", { params });
+    const vm = mapVm(inventoryOf<VmInventory>(payload) ?? {});
+    if (!vm) {
+      throw new ZStackError("ZStack не вернул созданный сервер", 502);
+    }
+    return vm;
+  }
+
+  async act(uuid: string, action: "start" | "stop"): Promise<void> {
+    assertUuid(uuid, "Сервер");
+    const body =
+      action === "start"
+        ? { startVmInstance: {} }
+        : { stopVmInstance: { type: "grace" } };
+    await this.call("PUT", `/vm-instances/${uuid}/actions`, body);
+  }
+
+  async remove(uuid: string): Promise<void> {
+    assertUuid(uuid, "Сервер");
+    const current = await this.getVm(uuid);
+    if (current && (current.state === "Running" || current.state === "Paused")) {
+      await this.call("PUT", `/vm-instances/${uuid}/actions`, {
+        stopVmInstance: { type: "cold" },
+      });
+    }
+    await this.call("DELETE", `/vm-instances/${uuid}?deleteMode=Permissive`);
+  }
+
+  private async getVm(uuid: string): Promise<VmService | null> {
+    const { response, payload } = await this.raw("GET", `/vm-instances/${uuid}`);
+    if (response.status === 404) return null;
+    if (!response.ok || isErrorBody(payload)) {
+      throw this.asError(response.status, payload);
+    }
+    return mapVm(inventoryOf<VmInventory>(payload) ?? {});
+  }
+
+  private async quotaUsages(): Promise<{ name?: string; total?: number; used?: number }[]> {
+    if (!this.accountUuid) return [];
+    const payload = await this.call("GET", `/accounts/quota/${this.accountUuid}/usages`);
+    if (payload && typeof payload === "object" && "usages" in payload) {
+      const usages = (payload as { usages?: unknown }).usages;
+      if (Array.isArray(usages)) return usages as { name?: string; total?: number; used?: number }[];
+    }
+    return [];
+  }
+
+  private async query<T>(path: string, conditions: string[], extra?: Record<string, string>): Promise<T[]> {
+    const params = new URLSearchParams();
+    for (const condition of conditions) params.append("q", condition);
+    if (extra) {
+      for (const [key, value] of Object.entries(extra)) params.set(key, value);
+    }
+    const qs = params.toString();
+    const payload = await this.call("GET", qs ? `${path}?${qs}` : path);
+    return inventoriesOf<T>(payload);
+  }
+
+  private async call(method: string, path: string, body?: unknown, timeoutMs = 20_000): Promise<unknown> {
+    const { response, payload } = await this.raw(method, path, body, timeoutMs);
+    if (response.status === 202) {
+      const locationHeader = response.headers.get("Location") ?? "";
+      const locationBody =
+        payload && typeof payload === "object" && "location" in payload
+          ? String((payload as { location?: unknown }).location ?? "")
+          : "";
+      return this.waitJob(locationHeader || locationBody, Date.now() + 120_000);
+    }
+    if (!response.ok || isErrorBody(payload)) {
+      throw this.asError(response.status, payload);
+    }
+    return payload;
+  }
+
+  private async waitJob(location: string, deadline: number): Promise<unknown> {
+    const jobUuid = jobUuidFrom(location);
+    if (!jobUuid) {
+      throw new ZStackError("ZStack не вернул идентификатор задачи", 502);
+    }
+    while (Date.now() < deadline) {
+      const { response, payload } = await this.raw("GET", `/api-jobs/${jobUuid}`);
+      if (response.status === 202) {
+        await delay(500);
+        continue;
+      }
+      if (!response.ok || isErrorBody(payload)) {
+        throw this.asError(response.status, payload);
+      }
+      return payload;
+    }
+    throw new ZStackPending(jobUuid);
+  }
+
+  private async raw(method: string, path: string, body?: unknown, timeoutMs = 20_000) {
+    if (this.endpoint === DEMO_ENDPOINT) {
+      const result = handleDemo(method, path, body, this.sessionUuid);
+      return {
+        response: new Response(result.payload == null ? null : JSON.stringify(result.payload), {
+          status: result.status,
+        }),
+        payload: result.payload,
+      };
+    }
+    const headers = new Headers();
+    if (body !== undefined) headers.set("Content-Type", "application/json;charset=UTF-8");
+    if (this.sessionUuid) headers.set("Authorization", `OAuth ${this.sessionUuid}`);
+    try {
+      const response = await fetch(`${this.endpoint}${API_PREFIX}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        cache: "no-store",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const payload = await readPayload(response);
+      return { response, payload };
+    } catch (error) {
+      if (error instanceof ZStackError) throw error;
+      const code =
+        error && typeof error === "object" && "cause" in error
+          ? (error.cause as { code?: string } | undefined)?.code
+          : undefined;
+      const aborted = error instanceof Error && error.name === "TimeoutError";
+      throw new ZStackError(
+        aborted
+          ? "Узел управления не ответил вовремя"
+          : "Нет связи с узлом управления ZStack. Проверьте адрес и порт.",
+        502,
+        code ?? (aborted ? "TIMEOUT" : "NETWORK"),
+      );
+    }
+  }
+
+  private asError(status: number, payload: unknown): ZStackError {
+    const { message, code } = messageFrom(status, payload);
+    const normalized = code === "ID.1001" ? 401 : status;
+    const text = code === "ID.1000" ? "Неверная учётная запись или пароль" : message;
+    return new ZStackError(text, normalized, code);
+  }
+}
+
+function wholeNumber(value: number, label: string): number {
+  if (!Number.isInteger(value) || value < 1) {
+    throw new ZStackError(`${label}: укажите целое число от 1`, 400);
+  }
+  return value;
+}
+
+function assertWithinQuota(requested: number, remaining: number, label: string, unit: string) {
+  if (requested > remaining) {
+    throw new ZStackError(`Квота ${label}: доступно ${remaining} ${unit}, запрошено ${requested}`, 400);
+  }
+}
+
+function byName<T extends { name: string }>(a: T, b: T): number {
+  return a.name.localeCompare(b.name, "ru");
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+type ImageRecord = ImageOption & { system?: boolean; status?: string; state?: string };
+type OfferingRecord = OfferingOption & { type?: string; state?: string };
+type NetworkRecord = NetworkOption & { system?: boolean; state?: string };
+type DiskRecord = DiskOption & { state?: string };
