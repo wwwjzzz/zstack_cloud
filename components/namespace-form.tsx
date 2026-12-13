@@ -74,6 +74,9 @@ export function NamespaceForm() {
         Каталог
       </Link>
       <h1 className="page-title mt-2">Namespace</h1>
+      <p className="mt-2 text-sm text-muted">
+        У настоящего узла ZStack нет API Kubernetes namespace. Заказ работает в локальном облаке, где кластеры уже созданы.
+      </p>
       <p className="mt-2 text-sm text-muted">Имя — латиница в нижнем регистре.</p>
 
       {!catalog && !error ? <p className="mt-5 text-sm text-muted">Загрузка…</p> : null}

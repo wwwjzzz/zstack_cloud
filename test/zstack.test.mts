@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { startMock } from "../scripts/mock-zstack.mjs";
-import { matchesAdminInventory, matchesServiceFilter, serviceResourceUse, stateTone, sumServiceResources } from "../lib/format.ts";
+import { capacityWarning, matchesAdminInventory, matchesOwnedService, matchesServiceFilter, serviceResourceUse, stateTone, sumServiceResources } from "../lib/format.ts";
+import { demoHostAddress } from "../lib/demo-cloud.ts";
 import { ZStackClient, ZStackError, normalizeEndpoint, sha512Password } from "../lib/zstack.ts";
 import { DEMO_DOMAIN, DEMO_ENDPOINT } from "../lib/demo-user.ts";
 import { openSession, sealSession } from "../lib/session-crypto.ts";
@@ -46,6 +47,8 @@ test("demo user signs in and creates a virtual machine without ZStack", async ()
     ...resources,
   });
   assert.equal(created.state, "Running");
+  await client.reboot(created.uuid);
+  assert.equal((await client.getService(created.uuid)).state, "Running");
   assert.equal(created.cpuNum, 2);
   assert.equal(created.memorySize, 4 * 1024 ** 3);
   assert.match(created.ips[0] ?? "", /^10\.0\.0\./);
@@ -92,6 +95,14 @@ test("demo user signs in and creates a virtual machine without ZStack", async ()
   assert.equal(midQuota.quota.memoryGiB.used, 6);
   assert.equal(midQuota.quota.diskGiB.used, 50);
   await assert.rejects(() => client.resize(created.uuid, { cpuNum: 12 }), /Квота CPU/);
+  await assert.rejects(() => client.reboot(created.uuid), /работающий/);
+  const renamed = await client.renameService(created.uuid, { name: "renamed-web", description: "заметка" });
+  assert.equal(renamed.name, "renamed-web");
+  assert.equal(renamed.description, "заметка");
+  const withExtraDisk = await client.addDataDisk(created.uuid, 10);
+  assert.equal(withExtraDisk.uuid, created.uuid);
+  assert.equal(withExtraDisk.dataDiskSize, 10 * 1024 ** 3);
+  await assert.rejects(() => client.addDataDisk(created.uuid, 5), /уже есть/);
   const withData = await client.deploy({
     kind: "vm-disk",
     name: `demo-data-${Date.now()}`,
@@ -278,6 +289,27 @@ test("admin inventory filters name, owner and kind", () => {
   assert.equal(stateTone("Stopped"), "off");
   assert.equal(stateTone("Starting"), "busy");
   assert.equal(stateTone("Destroyed"), "bad");
+});
+
+test("demo addresses stay inside a valid octet", () => {
+  assert.equal(demoHostAddress("10.0", 10), "10.0.0.10");
+  assert.equal(demoHostAddress("10.0", 254), "10.0.0.254");
+  assert.equal(demoHostAddress("10.8", 255), "10.8.1.1");
+});
+
+test("owned service search keeps kind and name apart", () => {
+  const server = { kind: "vm", state: "Running", name: "lab-web" };
+  assert.equal(matchesOwnedService(server, "vm", "running", "web"), true);
+  assert.equal(matchesOwnedService(server, "vm", "running", "ledger"), false);
+  assert.equal(matchesOwnedService(server, "ceph", "all", "web"), false);
+});
+
+test("quota sum warns when it exceeds cloud capacity", () => {
+  const account = { cpu: { limit: 20 }, memoryGiB: { limit: 8 }, diskGiB: { limit: 10 }, cephGiB: { limit: null } };
+  const capacity = { cpu: { limit: 32 }, memoryGiB: { limit: 64 }, diskGiB: { limit: 1000 }, cephGiB: { limit: 400 } };
+  const notes = capacityWarning([account, account], capacity);
+  assert.match(notes.join(" "), /CPU: сумма квот 40/);
+  assert.match(notes.join(" "), /Ceph: у одной из учёток нет лимита/);
 });
 
 test("service resource tables sum cpu, memory, disk and ceph", () => {

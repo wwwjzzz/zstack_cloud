@@ -78,6 +78,9 @@ export function DatabaseForm() {
         Каталог
       </Link>
       <h1 className="page-title mt-2">База данных</h1>
+      <p className="mt-2 text-sm text-muted">
+        У настоящего узла ZStack нет API базы. Заказ работает в локальном облаке, где кластеры уже созданы.
+      </p>
 
       {!catalog && !error ? <p className="mt-5 text-sm text-muted">Загрузка…</p> : null}
       {error ? (

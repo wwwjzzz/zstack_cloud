@@ -107,6 +107,8 @@ export type VmService = {
   nics?: VmNicInfo[];
   rootDiskSize?: number;
   dataDiskSize?: number;
+  rootVolumeUuid?: string | null;
+  dataVolumeUuid?: string | null;
   engine?: DbEngine;
   clusterName?: string;
   poolName?: string;

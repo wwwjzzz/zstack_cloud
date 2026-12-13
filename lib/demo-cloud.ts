@@ -13,6 +13,13 @@ const CLOUD_MEMORY = 64 * GIB;
 const CLOUD_DISK = 1000 * GIB;
 const CLOUD_CEPH = 400 * GIB;
 
+export function demoHostAddress(prefix: "10.0" | "10.8", index: number): string {
+  const host = Math.max(1, Math.floor(index));
+  const third = Math.floor((host - 1) / 254);
+  const fourth = ((host - 1) % 254) + 1;
+  return `${prefix}.${third}.${fourth}`;
+}
+
 const LAB_ACCOUNT_UUID = "6".repeat(32);
 const BILLING_ACCOUNT_UUID = "7".repeat(32);
 
@@ -615,7 +622,7 @@ export function handleDemo(
       vmNics: [
         {
           uuid: randomBytes(16).toString("hex"),
-          ip: `10.0.0.${cloud.nextIp++}`,
+          ip: demoHostAddress("10.0", cloud.nextIp++),
           mac: "fa:16:3e:00:00:10",
           l3NetworkUuid: params.l3NetworkUuids?.[0] ?? networks[0].uuid,
         },
@@ -635,6 +642,45 @@ export function handleDemo(
     }
     if ("startVmInstance" in record) vm.state = "Running";
     if ("stopVmInstance" in record) vm.state = "Stopped";
+    if ("rebootVmInstance" in record) {
+      if (vm.state !== "Running") {
+        return { status: 400, payload: { error: { code: "SYS.1001", description: "Перезагрузить можно только работающий сервер" } } };
+      }
+      vm.state = "Running";
+    }
+    const update = record.updateVmInstance as { name?: string; description?: string } | undefined;
+    if (update) {
+      if (typeof update.name === "string" && update.name.trim()) vm.name = update.name.trim();
+      if (typeof update.description === "string") vm.description = update.description;
+    }
+    persistDemo(state());
+    return { status: 200, payload: { inventory: vm } };
+  }
+
+  const dataDiskMatch = pathname.match(/^\/vm-instances\/([0-9a-f]{32})\/data-volumes$/);
+  if (dataDiskMatch && method === "POST") {
+    const vm = state().vms.get(dataDiskMatch[1]);
+    if (!vm || ownerOf(vm) !== accountUuid) {
+      return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
+    }
+    if (vm.state !== "Running" && vm.state !== "Stopped") {
+      return { status: 400, payload: { error: { code: "SYS.1001", description: "Диск можно добавить у работающего или остановленного сервера" } } };
+    }
+    if (vm.dataDiskSize > 0) {
+      return { status: 400, payload: { error: { code: "SYS.1001", description: "Диск данных уже есть" } } };
+    }
+    const params = (record.params ?? {}) as { diskSize?: number };
+    const size = params.diskSize ?? 0;
+    if (!Number.isInteger(size) || size < 1) {
+      return { status: 400, payload: { error: { code: "SYS.1001", description: "Укажите размер диска" } } };
+    }
+    const limits = limitsFor(accountUuid);
+    const used = usedResources(accountUuid);
+    if (overLimit(used.disk, size, limits.disk)) {
+      return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота диска" } } };
+    }
+    vm.dataDiskSize = size;
+    vm.allVolumes = [...vm.allVolumes.filter((volume) => volume.type !== "Data"), { type: "Data", size }];
     persistDemo(state());
     return { status: 200, payload: { inventory: vm } };
   }
@@ -718,11 +764,11 @@ export function handleDemo(
     }
     const cloud = state();
     const octet = cloud.nextIp++;
-    const prefix = network.uuid === networks[1]?.uuid ? "10.8.0" : "10.0.0";
+    const prefix = network.uuid === networks[1]?.uuid ? "10.8" : "10.0";
     const hex = octet.toString(16).padStart(4, "0");
     vm.vmNics.push({
       uuid: randomBytes(16).toString("hex"),
-      ip: `${prefix}.${octet}`,
+      ip: demoHostAddress(prefix, octet),
       mac: `fa:16:3e:00:${hex.slice(0, 2)}:${hex.slice(2)}`,
       l3NetworkUuid: network.uuid,
     });
@@ -783,6 +829,19 @@ export function handleDemo(
     return { status: 200, payload: {} };
   }
 
+  const volumeAction = pathname.match(/^\/volumes\/([0-9a-f]{32})\/actions$/);
+  if (volumeAction && method === "PUT") {
+    const volume = state().volumes.get(volumeAction[1]);
+    if (!volume || ownerOf(volume) !== accountUuid) {
+      return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
+    }
+    const update = record.updateVolume as { name?: string; description?: string } | undefined;
+    if (typeof update?.name === "string" && update.name.trim()) volume.name = update.name.trim();
+    if (typeof update?.description === "string") volume.description = update.description;
+    persistDemo(state());
+    return { status: 200, payload: { inventory: volume } };
+  }
+
   const volumeMatch = pathname.match(/^\/volumes\/([0-9a-f]{32})$/);
   if (volumeMatch && method === "GET") {
     const volume = state().volumes.get(volumeMatch[1]);
@@ -832,6 +891,26 @@ export function handleDemo(
     if (!namespace || ownerOf(namespace) !== accountUuid) {
       return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
     }
+    return { status: 200, payload: { inventory: namespace } };
+  }
+  if (namespaceMatch && method === "PUT") {
+    const namespace = state().namespaces.get(namespaceMatch[1]);
+    if (!namespace || ownerOf(namespace) !== accountUuid) {
+      return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
+    }
+    const params = (record.params ?? {}) as { name?: string; description?: string };
+    const nextName = params.name?.trim();
+    if (nextName && nextName !== namespace.name) {
+      const duplicate = [...state().namespaces.values()].some(
+        (item) => item.uuid !== namespace.uuid && item.clusterUuid === namespace.clusterUuid && item.name === nextName,
+      );
+      if (duplicate) {
+        return { status: 400, payload: { error: { code: "QUOTA", description: "Namespace с таким именем уже есть в кластере" } } };
+      }
+      namespace.name = nextName;
+    }
+    if (typeof params.description === "string") namespace.description = params.description;
+    persistDemo(state());
     return { status: 200, payload: { inventory: namespace } };
   }
   if (namespaceMatch && method === "DELETE") {

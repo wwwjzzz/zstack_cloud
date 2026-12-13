@@ -5,7 +5,8 @@ import { useEffect, useState } from "react";
 import { AppFrame } from "@/components/app-frame";
 import { ServiceIcon } from "@/components/service-icon";
 import { ApiError, api } from "@/lib/client-api";
-import { serviceSummary, stateLabel } from "@/lib/format";
+import { serviceSummary } from "@/lib/format";
+import { StateMark } from "@/components/state-mark";
 import type { ResourceQuota, VmService } from "@/lib/types";
 
 type AccountQuota = { accountName: string; quota: ResourceQuota };
@@ -81,11 +82,7 @@ export function Overview() {
                   <p className="truncate text-sm text-paper">{service.name}</p>
                   <p className="mt-0.5 truncate font-mono text-xs text-muted">{serviceSummary(service)}</p>
                 </Link>
-                <span
-                  className={`shrink-0 text-sm ${service.state === "Running" || service.state === "Active" ? "text-sage" : "text-muted"}`}
-                >
-                  {stateLabel(service.state)}
-                </span>
+                <StateMark state={service.state} />
               </li>
             ))}
           </ul>

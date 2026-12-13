@@ -3,7 +3,9 @@
 import { useEffect, useState } from "react";
 import { AppFrame } from "@/components/app-frame";
 import { ApiError, api } from "@/lib/client-api";
-import { serviceKindLabel, serviceResourceUse, sumServiceResources, type ServiceResourceUse } from "@/lib/format";
+import { capacityWarning, serviceKindLabel, serviceResourceUse, sumServiceResources, type ServiceResourceUse } from "@/lib/format";
+import { StateMark } from "@/components/state-mark";
+import Link from "next/link";
 import type { AdminDirectory, QuotaWindow, VmService } from "@/lib/types";
 
 const RESOURCES = [
@@ -19,23 +21,34 @@ type ServiceRow = ServiceResourceUse & {
   uuid: string;
   name: string;
   accountName: string;
+  state: string;
 };
 
 export function AdminResources() {
   const [directory, setDirectory] = useState<AdminDirectory | null>(null);
   const [error, setError] = useState("");
 
-  useEffect(() => {
+  function load() {
+    setError("");
     api<AdminDirectory>("/api/admin/directory")
       .then(setDirectory)
       .catch((caught: unknown) => {
         if (caught instanceof ApiError && caught.status !== 401) setError(caught.message);
       });
+  }
+
+  useEffect(() => {
+    load();
   }, []);
 
   return (
     <AppFrame>
-      <h1 className="page-title">Ресурсы</h1>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="page-title">Ресурсы</h1>
+        <button type="button" className="btn-ghost" onClick={() => load()}>
+          Обновить
+        </button>
+      </header>
       {error ? (
         <p role="alert" className="mt-4 text-sm text-danger">
           {error}
@@ -85,6 +98,17 @@ export function AdminResources() {
               </tbody>
             </table>
           </section>
+          {capacityWarning(
+            directory.accounts.map((account) => account.quota),
+            directory.capacity,
+          ).length > 0 ? (
+            <p role="status" className="mt-4 text-sm text-danger">
+              {capacityWarning(
+                directory.accounts.map((account) => account.quota),
+                directory.capacity,
+              ).join(" ")}
+            </p>
+          ) : null}
           <section className="card mt-4 overflow-x-auto p-4">
             <h2 className="text-sm font-medium text-paper">По пользователям</h2>
             <table className="mt-3 w-full min-w-[40rem] text-left text-sm">
@@ -174,6 +198,7 @@ function serviceRow(accountName: string, service: VmService): ServiceRow {
     uuid: service.uuid,
     name: service.name,
     accountName,
+    state: service.state,
     ...serviceResourceUse(service),
   };
 }
@@ -189,6 +214,7 @@ function ServiceUsageTable({ kind, rows }: { kind: (typeof SERVICE_KINDS)[number
           <tr>
             <th className="py-2 pr-3 font-medium">Услуга</th>
             <th className="py-2 pr-3 font-medium">Пользователь</th>
+            <th className="py-2 pr-3 font-medium">Состояние</th>
             <th className="py-2 pr-3 font-medium">CPU</th>
             <th className="py-2 pr-3 font-medium">Память</th>
             <th className="py-2 pr-3 font-medium">Диск</th>
@@ -198,8 +224,15 @@ function ServiceUsageTable({ kind, rows }: { kind: (typeof SERVICE_KINDS)[number
         <tbody>
           {rows.map((row) => (
             <tr key={row.uuid} className="border-t border-line">
-              <td className="py-2 pr-3 text-paper">{row.name}</td>
+              <td className="py-2 pr-3 text-paper">
+                <Link href={`/admin/services/${row.uuid}`} className="hover:underline">
+                  {row.name}
+                </Link>
+              </td>
               <td className="py-2 pr-3 text-muted">{row.accountName}</td>
+              <td className="py-2 pr-3">
+                <StateMark state={row.state} />
+              </td>
               <UsageCells row={row} />
             </tr>
           ))}
@@ -208,6 +241,7 @@ function ServiceUsageTable({ kind, rows }: { kind: (typeof SERVICE_KINDS)[number
           <tr className="border-t border-line">
             <td className="py-2 pr-3 font-medium text-paper">Итого</td>
             <td className="py-2 pr-3 text-muted">{rows.length}</td>
+            <td className="py-2 pr-3" />
             <UsageCells row={total} strong />
           </tr>
         </tfoot>

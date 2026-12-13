@@ -90,7 +90,45 @@ export function serviceSummary(service: {
     return `${engineLabel(service.engine)} · ${service.clusterName ?? "кластер"} · Ceph ${formatBytes(service.diskSize)}`;
   }
   const disk = service.diskSize > 0 ? ` · ${formatBytes(service.diskSize)}` : "";
-  return `${service.cpuNum} vCPU · ${formatBytes(service.memorySize)}${disk} · ${service.ips[0] ?? "без адреса"}`;
+  const addresses = service.ips.length > 0 ? service.ips.join(", ") : "без адреса";
+  return `${service.cpuNum} vCPU · ${formatBytes(service.memorySize)}${disk} · ${addresses}`;
+}
+
+export function matchesOwnedService(
+  service: { kind: string; state: string; name: string },
+  kind: ServiceKindFilter,
+  state: ServiceStateFilter,
+  name: string,
+): boolean {
+  if (!matchesServiceFilter(service, kind, state)) return false;
+  const needle = name.trim().toLocaleLowerCase("ru");
+  return !needle || service.name.toLocaleLowerCase("ru").includes(needle);
+}
+
+export function capacityWarning(
+  accounts: { cpu: { limit: number | null }; memoryGiB: { limit: number | null }; diskGiB: { limit: number | null }; cephGiB: { limit: number | null } }[],
+  capacity: { cpu: { limit: number | null }; memoryGiB: { limit: number | null }; diskGiB: { limit: number | null }; cephGiB: { limit: number | null } },
+): string[] {
+  const fields = [
+    { key: "cpu", label: "CPU", unit: "vCPU" },
+    { key: "memoryGiB", label: "Память", unit: "ГиБ" },
+    { key: "diskGiB", label: "Диск", unit: "ГиБ" },
+    { key: "cephGiB", label: "Ceph", unit: "ГиБ" },
+  ] as const;
+  const notes: string[] = [];
+  for (const field of fields) {
+    const unlimited = accounts.some((account) => account[field.key].limit === null);
+    if (unlimited) {
+      notes.push(`${field.label}: у одной из учёток нет лимита, сумма квот не ограничена ёмкостью облака.`);
+      continue;
+    }
+    const sum = accounts.reduce((total, account) => total + (account[field.key].limit ?? 0), 0);
+    const cloud = capacity[field.key].limit;
+    if (cloud !== null && sum > cloud) {
+      notes.push(`${field.label}: сумма квот ${sum} ${field.unit} больше ёмкости облака ${cloud} ${field.unit}.`);
+    }
+  }
+  return notes;
 }
 
 export type ServiceResourceUse = {

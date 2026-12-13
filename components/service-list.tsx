@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { AppFrame } from "@/components/app-frame";
 import { ServiceIcon } from "@/components/service-icon";
+import { StateMark } from "@/components/state-mark";
 import { ApiError, api } from "@/lib/client-api";
-import { formatDate, matchesServiceFilter, serviceSummary, stateLabel, type ServiceKindFilter, type ServiceStateFilter } from "@/lib/format";
+import { formatDate, matchesOwnedService, serviceSummary, type ServiceKindFilter, type ServiceStateFilter } from "@/lib/format";
 import type { VmService } from "@/lib/types";
 
 export function ServiceList() {
@@ -16,6 +17,7 @@ export function ServiceList() {
   const [confirmUuid, setConfirmUuid] = useState("");
   const [kind, setKind] = useState<ServiceKindFilter>("all");
   const [stateFilter, setStateFilter] = useState<ServiceStateFilter>("all");
+  const [name, setName] = useState("");
 
   const load = useCallback(() => {
     setError("");
@@ -31,7 +33,7 @@ export function ServiceList() {
     return () => window.clearTimeout(timer);
   }, [load]);
 
-  async function run(uuid: string, action: "start" | "stop" | "delete") {
+  async function run(uuid: string, action: "start" | "stop" | "delete" | "reboot") {
     setError("");
     setNotice("");
     setBusy(uuid);
@@ -77,6 +79,16 @@ export function ServiceList() {
           {notice}
         </p>
       ) : null}
+      <label className="mt-4 grid gap-1 text-sm">
+        <span className="text-muted">Название</span>
+        <input
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          className="field"
+          placeholder="Часть имени"
+          aria-label="Поиск по названию услуги"
+        />
+      </label>
       <FilterBar
         kind={kind}
         state={stateFilter}
@@ -92,12 +104,12 @@ export function ServiceList() {
           </Link>
         </p>
       ) : null}
-      {services && services.length > 0 && services.filter((service) => matchesServiceFilter(service, kind, stateFilter)).length === 0 ? (
+      {services && services.length > 0 && services.filter((service) => matchesOwnedService(service, kind, stateFilter, name)).length === 0 ? (
         <p className="mt-5 text-sm text-muted">Нет услуг с таким фильтром.</p>
       ) : null}
       {services && services.length > 0 ? (
         <ul className="mt-5 grid gap-3">
-          {services.filter((service) => matchesServiceFilter(service, kind, stateFilter)).map((service) => {
+          {services.filter((service) => matchesOwnedService(service, kind, stateFilter, name)).map((service) => {
             const locked = busy === service.uuid;
             const confirming = confirmUuid === service.uuid;
             return (
@@ -109,11 +121,7 @@ export function ServiceList() {
                   <Link href={`/services/${service.uuid}`} className="min-w-0 flex-1 truncate text-sm text-paper hover:underline">
                     {service.name}
                   </Link>
-                  <span
-                    className={`shrink-0 text-sm ${service.state === "Running" || service.state === "Active" ? "text-sage" : "text-muted"}`}
-                  >
-                    {stateLabel(service.state)}
-                  </span>
+                  <StateMark state={service.state} />
                 </div>
                 <p className="mt-0.5 truncate text-xs text-muted">
                   {serviceSummary(service)}
@@ -126,9 +134,14 @@ export function ServiceList() {
                     </button>
                   ) : null}
                   {service.kind === "vm" && service.state === "Running" ? (
-                    <button type="button" className="btn-ghost" disabled={locked} onClick={() => void run(service.uuid, "stop")}>
-                      Остановить
-                    </button>
+                    <>
+                      <button type="button" className="btn-ghost" disabled={locked} onClick={() => void run(service.uuid, "stop")}>
+                        Остановить
+                      </button>
+                      <button type="button" className="btn-ghost" disabled={locked} onClick={() => void run(service.uuid, "reboot")}>
+                        Перезагрузить
+                      </button>
+                    </>
                   ) : null}
                   {confirming ? (
                     <>

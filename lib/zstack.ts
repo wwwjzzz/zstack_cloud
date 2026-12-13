@@ -66,7 +66,7 @@ type ErrorBody = {
 };
 
 type VmNic = { uuid?: string; ip?: string; l3NetworkUuid?: string };
-type VmVolume = { size?: number; type?: string };
+type VmVolume = { uuid?: string; size?: number; type?: string };
 
 type VmInventory = {
   uuid?: string;
@@ -273,6 +273,8 @@ function mapVm(vm: VmInventory): VmService | null {
     diskSize: volumes.reduce((sum, volume) => sum + (volume.size ?? 0), 0),
     rootDiskSize: typed("Root"),
     dataDiskSize: typed("Data"),
+    rootVolumeUuid: volumes.find((volume) => volume.type === "Root")?.uuid ?? null,
+    dataVolumeUuid: volumes.find((volume) => volume.type === "Data")?.uuid ?? null,
     createdAt: vm.createDate ?? null,
     imageUuid: vm.imageUuid ?? null,
     l3NetworkUuid: nics[0]?.l3NetworkUuid ?? null,
@@ -790,6 +792,67 @@ export class ZStackClient {
     await this.call("PUT", `/vm-instances/${uuid}/actions`, body);
   }
 
+  async reboot(uuid: string): Promise<void> {
+    assertUuid(uuid, "Сервер");
+    const vm = await this.getVm(uuid);
+    if (!vm) throw new ZStackError("Услуга не найдена", 404);
+    if (vm.state !== "Running") {
+      throw new ZStackError("Перезагрузить можно только работающий сервер", 400);
+    }
+    await this.call("PUT", `/vm-instances/${uuid}/actions`, { rebootVmInstance: {} });
+  }
+
+  async renameService(uuid: string, input: { name: string; description?: string }): Promise<VmService> {
+    assertUuid(uuid, "Услуга");
+    const service = await this.getService(uuid);
+    const description = (input.description ?? "").trim();
+    if (description.length > 2048) throw new ZStackError("Описание слишком длинное", 400);
+    const name = service.kind === "namespace" ? namespaceName(input.name) : input.name.trim();
+    if (service.kind !== "namespace" && (!name || name.length > 255)) {
+      throw new ZStackError("Укажите имя короче 255 символов", 400);
+    }
+    if (service.kind === "vm") {
+      await this.call("PUT", `/vm-instances/${uuid}/actions`, { updateVmInstance: { name, description } });
+    } else if (service.kind === "database") {
+      await this.call("PUT", `/volumes/${uuid}/actions`, {
+        updateVolume: { name, description: encodeDatabase(service.engine ?? "postgresql", service.clusterName || "кластер", description) },
+      });
+    } else if (service.kind === "ceph") {
+      await this.call("PUT", `/volumes/${uuid}/actions`, {
+        updateVolume: { name, description: encodeCeph(service.poolName || "хранилище", description) },
+      });
+    } else {
+      await this.call("PUT", `/kubernetes-namespaces/${uuid}`, { params: { name, description } });
+    }
+    return this.getService(uuid);
+  }
+
+  async addDataDisk(uuid: string, diskGiB: number): Promise<VmService> {
+    assertUuid(uuid, "Сервер");
+    const size = wholeNumber(diskGiB, "Диск данных");
+    const service = await this.getService(uuid);
+    if (service.kind !== "vm") throw new ZStackError("Диск данных добавляется только виртуальному серверу", 400);
+    if ((service.dataDiskSize ?? 0) > 0) throw new ZStackError("Диск данных уже есть. Его можно увеличить", 400);
+    if (service.state !== "Running" && service.state !== "Stopped") {
+      throw new ZStackError("Диск можно добавить у работающего или остановленного сервера", 400);
+    }
+    const catalog = await this.listCatalog();
+    assertWithinQuota(size, catalog.quota.diskGiB.remaining, "диска", "ГиБ");
+    if (this.endpoint === DEMO_ENDPOINT) {
+      const payload = await this.call("POST", `/vm-instances/${uuid}/data-volumes`, { params: { diskSize: size * GIB } });
+      const vm = mapVm(inventoryOf<VmInventory>(payload) ?? {});
+      if (!vm) throw new ZStackError("Облако не вернуло обновлённый сервер", 502);
+      return this.decorateVm(vm);
+    }
+    const created = await this.call("POST", "/volumes/data", {
+      params: { name: `${service.name}-data`, diskSize: size * GIB },
+    });
+    const volume = inventoryOf<{ uuid?: string }>(created);
+    if (!volume?.uuid) throw new ZStackError("Облако не вернуло диск данных", 502);
+    await this.call("POST", `/volumes/${volume.uuid}/vm-instances/${uuid}`);
+    return this.getService(uuid);
+  }
+
   async attachNic(uuid: string, l3NetworkUuid: string): Promise<VmService> {
     assertUuid(uuid, "Сервер");
     assertUuid(l3NetworkUuid, "Сеть");
@@ -916,22 +979,37 @@ export class ZStackClient {
     }
     if (deltaDiskGiB > 0) assertWithinQuota(deltaDiskGiB, catalog.quota.diskGiB.remaining, "диска", "ГиБ");
 
-    if (this.endpoint !== DEMO_ENDPOINT) {
-      throw new ZStackError("Увеличение ресурсов виртуального сервера на этом узле пока недоступно", 501);
+    if (this.endpoint === DEMO_ENDPOINT) {
+      const params: Record<string, number> = {};
+      if (nextCpu !== undefined) params.cpuNum = nextCpu;
+      if (nextMemoryGiB !== undefined) params.memorySize = nextMemoryGiB * GIB;
+      if (nextRootGiB !== undefined) params.rootDiskSize = nextRootGiB * GIB;
+      if (nextDataGiB !== undefined) params.dataDiskSize = nextDataGiB * GIB;
+      const payload = await this.call("PUT", `/vm-instances/${uuid}/resize`, { params });
+      const vm = mapVm(inventoryOf<VmInventory>(payload) ?? {});
+      if (!vm) throw new ZStackError("Облако не вернуло обновлённый сервер", 502);
+      return this.decorateVm(vm);
     }
 
-    const params: Record<string, number> = {};
-    if (nextCpu !== undefined) params.cpuNum = nextCpu;
-    if (nextMemoryGiB !== undefined) params.memorySize = nextMemoryGiB * GIB;
-    if (nextRootGiB !== undefined) params.rootDiskSize = nextRootGiB * GIB;
-    if (nextDataGiB !== undefined) params.dataDiskSize = nextDataGiB * GIB;
-
-    const payload = await this.call("PUT", `/vm-instances/${uuid}/resize`, { params });
-    const vm = mapVm(inventoryOf<VmInventory>(payload) ?? {});
-    if (!vm) {
-      throw new ZStackError("Облако не вернуло обновлённый сервер", 502);
+    const instanceUpdate: Record<string, number> = {};
+    if (deltaCpu > 0 && nextCpu !== undefined) instanceUpdate.cpuNum = nextCpu;
+    if (deltaMemoryGiB > 0 && nextMemoryGiB !== undefined) instanceUpdate.memorySize = nextMemoryGiB * GIB;
+    if (Object.keys(instanceUpdate).length > 0) {
+      await this.call("PUT", `/vm-instances/${uuid}/actions`, { updateVmInstance: instanceUpdate });
     }
-    return this.decorateVm(vm);
+    if (deltaRootGiB > 0 && nextRootGiB !== undefined) {
+      if (!service.rootVolumeUuid) throw new ZStackError("У сервера не найден корневой диск", 400);
+      await this.call("PUT", `/volumes/resize/${service.rootVolumeUuid}/actions`, {
+        resizeRootVolume: { size: nextRootGiB * GIB },
+      });
+    }
+    if (deltaDataGiB > 0 && nextDataGiB !== undefined) {
+      if (!service.dataVolumeUuid) throw new ZStackError("У сервера не найден диск данных", 400);
+      await this.call("PUT", `/volumes/data/resize/${service.dataVolumeUuid}/actions`, {
+        resizeDataVolume: { size: nextDataGiB * GIB },
+      });
+    }
+    return this.getService(uuid);
   }
 
   private async resizeNamespace(uuid: string, service: VmService, input: ServiceResize): Promise<VmService> {
@@ -963,7 +1041,7 @@ export class ZStackClient {
     }
 
     if (this.endpoint !== DEMO_ENDPOINT) {
-      throw new ZStackError("Увеличение ресурсов namespace на этом узле пока недоступно", 501);
+      throw new ZStackError("У настоящего узла ZStack нет API namespace. Увеличение доступно в локальном облаке", 501);
     }
 
     const params: Record<string, number> = {};
@@ -999,9 +1077,11 @@ export class ZStackClient {
     assertWithinQuota(deltaGiB, catalog.quota.cephGiB.remaining, "Ceph", "ГиБ");
 
     if (this.endpoint !== DEMO_ENDPOINT) {
-      throw new ZStackError("Увеличение тома Ceph на этом узле пока недоступно", 501);
+      await this.call("PUT", `/volumes/data/resize/${uuid}/actions`, {
+        resizeDataVolume: { size: nextGiB * GIB },
+      });
+      return this.getService(uuid);
     }
-
     const payload = await this.call("PUT", `/volumes/${uuid}/resize`, { params: { diskSize: nextGiB * GIB } });
     const updated = mapPortalVolume(inventoryOf<VolumeInventory>(payload) ?? {});
     if (!updated) {

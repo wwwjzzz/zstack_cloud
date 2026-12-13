@@ -5,8 +5,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AppFrame } from "@/components/app-frame";
 import { ServiceIcon } from "@/components/service-icon";
+import { StateMark } from "@/components/state-mark";
 import { ApiError, api } from "@/lib/client-api";
-import { engineLabel, formatBytes, formatDate, serviceKindLabel, stateLabel } from "@/lib/format";
+import { engineLabel, formatBytes, formatDate, serviceKindLabel } from "@/lib/format";
 import { quotaHint } from "@/lib/quota";
 import type { Catalog, ResourceQuota, VmService } from "@/lib/types";
 
@@ -28,11 +29,16 @@ export function ServiceDetail({ uuid }: { uuid: string }) {
   const [networks, setNetworks] = useState<Catalog["networks"]>([]);
   const [nicNetwork, setNicNetwork] = useState("");
   const [detachNetwork, setDetachNetwork] = useState("");
+  const [editName, setEditName] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [newDiskGiB, setNewDiskGiB] = useState(10);
 
   useEffect(() => {
     api<{ service: VmService }>(`/api/services/${uuid}`)
       .then((data) => {
         setService(data.service);
+        setEditName(data.service.name);
+        setEditDescription(data.service.description);
         syncResizeFields(data.service);
       })
       .catch((caught: unknown) => {
@@ -54,7 +60,7 @@ export function ServiceDetail({ uuid }: { uuid: string }) {
     setResizeCephGiB(Math.max(1, Math.round(current.diskSize / GIB)));
   }
 
-  async function run(action: "start" | "stop" | "delete") {
+  async function run(action: "start" | "stop" | "delete" | "reboot") {
     setError("");
     setNotice("");
     setBusy(true);
@@ -171,6 +177,51 @@ export function ServiceDetail({ uuid }: { uuid: string }) {
     }
   }
 
+  async function submitRename() {
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      const data = await api<{ service: VmService }>(`/api/services/${uuid}/actions`, {
+        method: "POST",
+        body: JSON.stringify({ action: "rename", name: editName, description: editDescription }),
+      });
+      if (data.service) {
+        setService(data.service);
+        setEditName(data.service.name);
+        setEditDescription(data.service.description);
+      }
+      setNotice("Название сохранено");
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status !== 401) setError(caught.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitDisk() {
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      const data = await api<{ service: VmService }>(`/api/services/${uuid}/actions`, {
+        method: "POST",
+        body: JSON.stringify({ action: "add-disk", diskGiB: newDiskGiB }),
+      });
+      if (data.service) {
+        setService(data.service);
+        syncResizeFields(data.service);
+      }
+      const refreshedQuota = await api<{ quota: ResourceQuota }>("/api/quota");
+      setQuota(refreshedQuota.quota);
+      setNotice("Диск данных добавлен");
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status !== 401) setError(caught.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const rows = service ? detailRows(service) : [];
   const attached = new Set((service?.nics ?? []).map((nic) => nic.l3NetworkUuid));
   const freeNetworks = networks.filter((network) => !attached.has(network.uuid));
@@ -206,9 +257,7 @@ export function ServiceDetail({ uuid }: { uuid: string }) {
               <h1 className="truncate text-lg font-medium text-paper">{service.name}</h1>
               <p className="mt-0.5 text-sm text-muted">{serviceKindLabel(service.kind)}</p>
             </div>
-            <span className={`shrink-0 text-sm ${service.state === "Running" || service.state === "Active" ? "text-sage" : "text-muted"}`}>
-              {stateLabel(service.state)}
-            </span>
+            <StateMark state={service.state} />
           </div>
           <dl className="mt-4 grid gap-2 border-t border-line pt-4">
             {rows.map((row) => (
@@ -225,12 +274,42 @@ export function ServiceDetail({ uuid }: { uuid: string }) {
                   Запустить
                 </button>
               ) : (
-                <button type="button" className="btn-ghost" disabled={busy} onClick={() => void run("stop")}>
-                  Остановить
-                </button>
+                <>
+                  <button type="button" className="btn-ghost" disabled={busy} onClick={() => void run("stop")}>
+                    Остановить
+                  </button>
+                  <button type="button" className="btn-ghost" disabled={busy} onClick={() => void run("reboot")}>
+                    Перезагрузить
+                  </button>
+                </>
               )}
             </div>
           ) : null}
+          <form
+            className="mt-4 grid gap-2 border-t border-line pt-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submitRename();
+            }}
+          >
+            <h2 className="text-sm font-medium text-paper">Название</h2>
+            <label className="grid gap-1 text-sm">
+              <span className="text-muted">Имя</span>
+              <input className="field" value={editName} onChange={(event) => setEditName(event.target.value)} maxLength={255} />
+            </label>
+            <label className="grid gap-1 text-sm">
+              <span className="text-muted">Описание</span>
+              <input
+                className="field"
+                value={editDescription}
+                onChange={(event) => setEditDescription(event.target.value)}
+                maxLength={2048}
+              />
+            </label>
+            <button type="submit" className="btn-ghost w-fit" disabled={busy || !editName.trim()}>
+              Сохранить
+            </button>
+          </form>
           {service.kind === "vm" ? (
             <section className="mt-4 border-t border-line pt-4">
               <h2 className="text-sm font-medium text-paper">Сетевые адаптеры</h2>
@@ -358,7 +437,29 @@ export function ServiceDetail({ uuid }: { uuid: string }) {
                         disabled={service.state !== "Stopped"}
                         onChange={setResizeDataDiskGiB}
                       />
-                    ) : null}
+                    ) : (
+                      <label className="grid gap-1.5 text-sm">
+                        <span className="text-muted">Новый диск данных, ГиБ</span>
+                        <input
+                          className="field"
+                          type="number"
+                          min={1}
+                          max={Math.max(1, quota.diskGiB.remaining)}
+                          step={1}
+                          value={newDiskGiB}
+                          onChange={(event) => setNewDiskGiB(Number(event.target.value))}
+                        />
+                        <span className="text-xs text-muted">{quotaHint(quota.diskGiB, "ГиБ")}</span>
+                        <button
+                          type="button"
+                          className="btn-ghost w-fit"
+                          disabled={busy || newDiskGiB < 1 || newDiskGiB > quota.diskGiB.remaining}
+                          onClick={() => void submitDisk()}
+                        >
+                          Добавить диск
+                        </button>
+                      </label>
+                    )}
                   </>
                 ) : null}
                 {service.kind === "namespace" ? (

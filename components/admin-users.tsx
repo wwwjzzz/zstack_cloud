@@ -24,7 +24,12 @@ export function AdminUsers() {
 
   return (
     <AppFrame>
-      <h1 className="page-title">Пользователи</h1>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="page-title">Пользователи</h1>
+        <button type="button" className="btn-ghost" onClick={() => load()}>
+          Обновить
+        </button>
+      </header>
       {error ? (
         <p role="alert" className="mt-4 text-sm text-danger">
           {error}

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { AppFrame } from "@/components/app-frame";
 import { ServiceIcon } from "@/components/service-icon";
@@ -31,12 +32,17 @@ export function AdminServices() {
   const [account, setAccount] = useState("");
   const [kind, setKind] = useState<ServiceKindFilter>("all");
 
-  useEffect(() => {
+  function load() {
+    setError("");
     api<AdminDirectory>("/api/admin/directory")
       .then(setDirectory)
       .catch((caught: unknown) => {
         if (caught instanceof ApiError && caught.status !== 401) setError(caught.message);
       });
+  }
+
+  useEffect(() => {
+    load();
   }, []);
 
   const rows = useMemo(() => {
@@ -50,7 +56,12 @@ export function AdminServices() {
 
   return (
     <AppFrame>
-      <h1 className="page-title">Услуги</h1>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="page-title">Услуги</h1>
+        <button type="button" className="btn-ghost" onClick={() => load()}>
+          Обновить
+        </button>
+      </header>
       <p className="mt-2 text-sm text-muted">Все развёрнутые ресурсы облака.</p>
       {error ? (
         <p role="alert" className="mt-4 text-sm text-danger">
@@ -145,7 +156,9 @@ function ServiceRow({ service }: { service: Row }) {
           <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-line bg-ink text-paper">
             <ServiceIcon name={service.kind} />
           </span>
-          <span className="min-w-0">{service.name}</span>
+          <Link href={`/admin/services/${service.uuid}`} className="min-w-0 hover:underline">
+            {service.name}
+          </Link>
         </span>
       </td>
       <td className="py-2 pr-3 text-muted">{service.accountName}</td>
