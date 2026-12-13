@@ -56,6 +56,34 @@ test("demo user signs in and creates a virtual machine without ZStack", async ()
   assert.equal(detail.memorySize, 4 * 1024 ** 3);
   assert.equal(detail.rootDiskSize, 40 * 1024 ** 3);
   assert.equal(detail.dataDiskSize, 0);
+  await assert.rejects(
+    () => client.resize(created.uuid, { cpuNum: 3 }),
+    /Остановите виртуальный сервер/,
+  );
+  await client.act(created.uuid, "stop");
+  const resized = await client.resize(created.uuid, { cpuNum: 3, memoryGiB: 6, diskGiB: 50 });
+  assert.equal(resized.state, "Stopped");
+  assert.equal(resized.cpuNum, 3);
+  assert.equal(resized.memorySize, 6 * 1024 ** 3);
+  assert.equal(resized.rootDiskSize, 50 * 1024 ** 3);
+  const midQuota = await client.listCatalog();
+  assert.equal(midQuota.quota.cpu.used, 3);
+  assert.equal(midQuota.quota.memoryGiB.used, 6);
+  assert.equal(midQuota.quota.diskGiB.used, 50);
+  await assert.rejects(() => client.resize(created.uuid, { cpuNum: 12 }), /Квота CPU/);
+  const withData = await client.deploy({
+    kind: "vm-disk",
+    name: `demo-data-${Date.now()}`,
+    ...resources,
+    cpuNum: 1,
+    memoryGiB: 2,
+    diskGiB: 20,
+    dataDiskGiB: 10,
+  });
+  await client.act(withData.uuid, "stop");
+  const dataResized = await client.resize(withData.uuid, { dataDiskGiB: 15 });
+  assert.equal(dataResized.dataDiskSize, 15 * 1024 ** 3);
+  await client.remove(withData.uuid);
   await client.remove(created.uuid);
 
   assert.deepEqual(
@@ -87,11 +115,13 @@ test("demo user signs in and creates a virtual machine without ZStack", async ()
   assert.equal(databaseDetail.kind, "database");
   assert.equal(databaseDetail.clusterName, "clickhouse-main");
   assert.equal(databaseDetail.engine, "clickhouse");
+  const largerDb = await client.resize(database.uuid, { cephGiB: 30 });
+  assert.equal(largerDb.diskSize, 30 * 1024 ** 3);
   const after = await client.listCatalog();
   assert.equal(after.quota.diskGiB.used, 0);
   assert.equal(after.quota.diskGiB.remaining, 200);
-  assert.equal(after.quota.cephGiB.used, 20);
-  assert.equal(after.quota.cephGiB.remaining, 80);
+  assert.equal(after.quota.cephGiB.used, 30);
+  assert.equal(after.quota.cephGiB.remaining, 70);
   await client.remove(database.uuid);
   const freed = await client.listCatalog();
   assert.equal(freed.quota.diskGiB.remaining, 200);
@@ -105,10 +135,12 @@ test("demo user signs in and creates a virtual machine without ZStack", async ()
   assert.equal(volume.kind, "ceph");
   assert.equal(volume.poolName, "ceph-data");
   assert.equal(volume.diskSize, 15 * 1024 ** 3);
+  const largerVolume = await client.resize(volume.uuid, { cephGiB: 25 });
+  assert.equal(largerVolume.diskSize, 25 * 1024 ** 3);
   const withVolume = await client.listCatalog();
   assert.equal(withVolume.quota.diskGiB.remaining, 200);
-  assert.equal(withVolume.quota.cephGiB.used, 15);
-  assert.equal(withVolume.quota.cephGiB.remaining, 85);
+  assert.equal(withVolume.quota.cephGiB.used, 25);
+  assert.equal(withVolume.quota.cephGiB.remaining, 75);
   await client.remove(volume.uuid);
   const released = await client.listCatalog();
   assert.equal(released.quota.cephGiB.remaining, 100);
@@ -138,11 +170,14 @@ test("demo user signs in and creates a virtual machine without ZStack", async ()
   assert.equal(namespace.clusterName, "k8s-prod");
   assert.equal(namespace.cpuNum, 1);
   assert.equal(namespace.memorySize, 2 * 1024 ** 3);
+  const largerNs = await client.resize(namespace.uuid, { cpuNum: 2, memoryGiB: 4 });
+  assert.equal(largerNs.cpuNum, 2);
+  assert.equal(largerNs.memorySize, 4 * 1024 ** 3);
   const withNamespace = await client.listCatalog();
-  assert.equal(withNamespace.quota.cpu.used, 1);
-  assert.equal(withNamespace.quota.cpu.remaining, 7);
-  assert.equal(withNamespace.quota.memoryGiB.used, 2);
-  assert.equal(withNamespace.quota.memoryGiB.remaining, 14);
+  assert.equal(withNamespace.quota.cpu.used, 2);
+  assert.equal(withNamespace.quota.cpu.remaining, 6);
+  assert.equal(withNamespace.quota.memoryGiB.used, 4);
+  assert.equal(withNamespace.quota.memoryGiB.remaining, 12);
   const listed = await client.listServices();
   assert.equal(
     listed.some((service) => service.uuid === namespace.uuid && service.kind === "namespace"),

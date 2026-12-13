@@ -631,6 +631,63 @@ export function handleDemo(
     return { status: 200, payload: { inventory: vm } };
   }
 
+  const resizeVmMatch = pathname.match(/^\/vm-instances\/([0-9a-f]{32})\/resize$/);
+  if (resizeVmMatch && method === "PUT") {
+    const vm = state().vms.get(resizeVmMatch[1]);
+    if (!vm || ownerOf(vm) !== accountUuid) {
+      return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
+    }
+    if (vm.state !== "Stopped") {
+      return {
+        status: 400,
+        payload: { error: { code: "SYS.1001", description: "Остановите виртуальный сервер перед изменением ресурсов" } },
+      };
+    }
+    const params = (record.params ?? {}) as {
+      cpuNum?: number;
+      memorySize?: number;
+      rootDiskSize?: number;
+      dataDiskSize?: number;
+    };
+    const nextCpu = params.cpuNum ?? vm.cpuNum;
+    const nextMemory = params.memorySize ?? vm.memorySize;
+    const nextRoot = params.rootDiskSize ?? vm.rootDiskSize;
+    const nextData = params.dataDiskSize ?? vm.dataDiskSize;
+    if (nextCpu < vm.cpuNum || nextMemory < vm.memorySize || nextRoot < vm.rootDiskSize || nextData < vm.dataDiskSize) {
+      return { status: 400, payload: { error: { code: "SYS.1001", description: "Новые значения не могут быть меньше текущих" } } };
+    }
+    const deltaCpu = nextCpu - vm.cpuNum;
+    const deltaMemory = nextMemory - vm.memorySize;
+    const deltaDisk = nextRoot - vm.rootDiskSize + (nextData - vm.dataDiskSize);
+    if (deltaCpu === 0 && deltaMemory === 0 && deltaDisk === 0) {
+      return { status: 400, payload: { error: { code: "SYS.1001", description: "Укажите хотя бы одно значение больше текущего" } } };
+    }
+    const limits = limitsFor(accountUuid);
+    const used = usedResources(accountUuid);
+    const freedCpu = vm.cpuNum;
+    const freedMemory = vm.memorySize;
+    const freedDisk = vm.rootDiskSize + vm.dataDiskSize;
+    if (overLimit(used.cpu - freedCpu, nextCpu, limits.cpu)) {
+      return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота CPU" } } };
+    }
+    if (overLimit(used.memory - freedMemory, nextMemory, limits.memory)) {
+      return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота памяти" } } };
+    }
+    if (overLimit(used.disk - freedDisk, nextRoot + nextData, limits.disk)) {
+      return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота диска" } } };
+    }
+    vm.cpuNum = nextCpu;
+    vm.memorySize = nextMemory;
+    vm.rootDiskSize = nextRoot;
+    vm.dataDiskSize = nextData;
+    vm.allVolumes = [
+      { type: "Root", size: nextRoot },
+      ...(nextData > 0 ? [{ type: "Data", size: nextData }] : []),
+    ];
+    persistDemo(state());
+    return { status: 200, payload: { inventory: vm } };
+  }
+
   const vmMatch = pathname.match(/^\/vm-instances\/([0-9a-f]{32})$/);
   if (vmMatch && method === "GET") {
     const vm = state().vms.get(vmMatch[1]);
@@ -669,6 +726,30 @@ export function handleDemo(
     return { status: 200, payload: {} };
   }
 
+  const resizeVolumeMatch = pathname.match(/^\/volumes\/([0-9a-f]{32})\/resize$/);
+  if (resizeVolumeMatch && method === "PUT") {
+    const volume = state().volumes.get(resizeVolumeMatch[1]);
+    if (!volume || ownerOf(volume) !== accountUuid) {
+      return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
+    }
+    const params = (record.params ?? {}) as { diskSize?: number };
+    const nextSize = params.diskSize ?? volume.size;
+    if (nextSize < volume.size) {
+      return { status: 400, payload: { error: { code: "SYS.1001", description: "Новый размер не может быть меньше текущего" } } };
+    }
+    if (nextSize === volume.size) {
+      return { status: 400, payload: { error: { code: "SYS.1001", description: "Укажите размер больше текущего" } } };
+    }
+    const limits = limitsFor(accountUuid);
+    const used = usedResources(accountUuid);
+    if (overLimit(used.ceph - volume.size, nextSize, limits.ceph)) {
+      return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота Ceph" } } };
+    }
+    volume.size = nextSize;
+    persistDemo(state());
+    return { status: 200, payload: { inventory: volume } };
+  }
+
   const namespaceMatch = pathname.match(/^\/kubernetes-namespaces\/([0-9a-f]{32})$/);
   if (namespaceMatch && method === "GET") {
     const namespace = state().namespaces.get(namespaceMatch[1]);
@@ -686,6 +767,35 @@ export function handleDemo(
     cloud.namespaces.delete(namespaceMatch[1]);
     persistDemo(cloud);
     return { status: 200, payload: {} };
+  }
+
+  const resizeNamespaceMatch = pathname.match(/^\/kubernetes-namespaces\/([0-9a-f]{32})\/resize$/);
+  if (resizeNamespaceMatch && method === "PUT") {
+    const namespace = state().namespaces.get(resizeNamespaceMatch[1]);
+    if (!namespace || ownerOf(namespace) !== accountUuid) {
+      return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
+    }
+    const params = (record.params ?? {}) as { cpuNum?: number; memorySize?: number };
+    const nextCpu = params.cpuNum ?? namespace.cpuNum;
+    const nextMemory = params.memorySize ?? namespace.memorySize;
+    if (nextCpu < namespace.cpuNum || nextMemory < namespace.memorySize) {
+      return { status: 400, payload: { error: { code: "SYS.1001", description: "Новые значения не могут быть меньше текущих" } } };
+    }
+    if (nextCpu === namespace.cpuNum && nextMemory === namespace.memorySize) {
+      return { status: 400, payload: { error: { code: "SYS.1001", description: "Укажите хотя бы одно значение больше текущего" } } };
+    }
+    const limits = limitsFor(accountUuid);
+    const used = usedResources(accountUuid);
+    if (overLimit(used.cpu - namespace.cpuNum, nextCpu, limits.cpu)) {
+      return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота CPU" } } };
+    }
+    if (overLimit(used.memory - namespace.memorySize, nextMemory, limits.memory)) {
+      return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота памяти" } } };
+    }
+    namespace.cpuNum = nextCpu;
+    namespace.memorySize = nextMemory;
+    persistDemo(state());
+    return { status: 200, payload: { inventory: namespace } };
   }
 
   return {

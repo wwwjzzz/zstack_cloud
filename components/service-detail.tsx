@@ -7,23 +7,46 @@ import { AppFrame } from "@/components/app-frame";
 import { ServiceIcon } from "@/components/service-icon";
 import { ApiError, api } from "@/lib/client-api";
 import { engineLabel, formatBytes, formatDate, serviceKindLabel, stateLabel } from "@/lib/format";
-import type { VmService } from "@/lib/types";
+import { quotaHint } from "@/lib/quota";
+import type { ResourceQuota, VmService } from "@/lib/types";
+
+const GIB = 1024 ** 3;
 
 export function ServiceDetail({ uuid }: { uuid: string }) {
   const router = useRouter();
   const [service, setService] = useState<VmService | null>(null);
+  const [quota, setQuota] = useState<ResourceQuota | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [resizeCpu, setResizeCpu] = useState(0);
+  const [resizeMemoryGiB, setResizeMemoryGiB] = useState(0);
+  const [resizeDiskGiB, setResizeDiskGiB] = useState(0);
+  const [resizeDataDiskGiB, setResizeDataDiskGiB] = useState(0);
+  const [resizeCephGiB, setResizeCephGiB] = useState(0);
 
   useEffect(() => {
     api<{ service: VmService }>(`/api/services/${uuid}`)
-      .then((data) => setService(data.service))
+      .then((data) => {
+        setService(data.service);
+        syncResizeFields(data.service);
+      })
       .catch((caught: unknown) => {
         if (caught instanceof ApiError && caught.status !== 401) setError(caught.message);
       });
+    api<{ quota: ResourceQuota }>("/api/quota")
+      .then((data) => setQuota(data.quota))
+      .catch(() => setQuota(null));
   }, [uuid]);
+
+  function syncResizeFields(current: VmService) {
+    setResizeCpu(current.cpuNum);
+    setResizeMemoryGiB(Math.max(1, Math.round(current.memorySize / GIB)));
+    setResizeDiskGiB(Math.max(1, Math.round((current.rootDiskSize ?? 0) / GIB)));
+    setResizeDataDiskGiB(Math.max(1, Math.round((current.dataDiskSize ?? 0) / GIB)));
+    setResizeCephGiB(Math.max(1, Math.round(current.diskSize / GIB)));
+  }
 
   async function run(action: "start" | "stop" | "delete") {
     setError("");
@@ -50,7 +73,53 @@ export function ServiceDetail({ uuid }: { uuid: string }) {
     }
   }
 
+  async function submitResize() {
+    if (!service) return;
+    setError("");
+    setNotice("");
+    setBusy(true);
+    const body: Record<string, unknown> = { action: "resize" };
+    if (service.kind === "vm") {
+      if (resizeCpu > service.cpuNum) body.cpuNum = resizeCpu;
+      const memoryGiB = Math.round(service.memorySize / GIB);
+      if (resizeMemoryGiB > memoryGiB) body.memoryGiB = resizeMemoryGiB;
+      const rootGiB = Math.round((service.rootDiskSize ?? 0) / GIB);
+      if (resizeDiskGiB > rootGiB) body.diskGiB = resizeDiskGiB;
+      const dataGiB = Math.round((service.dataDiskSize ?? 0) / GIB);
+      if (dataGiB > 0 && resizeDataDiskGiB > dataGiB) body.dataDiskGiB = resizeDataDiskGiB;
+    } else if (service.kind === "namespace") {
+      if (resizeCpu > service.cpuNum) body.cpuNum = resizeCpu;
+      const memoryGiB = Math.round(service.memorySize / GIB);
+      if (resizeMemoryGiB > memoryGiB) body.memoryGiB = resizeMemoryGiB;
+    } else {
+      const cephGiB = Math.round(service.diskSize / GIB);
+      if (resizeCephGiB > cephGiB) body.cephGiB = resizeCephGiB;
+    }
+    try {
+      const data = await api<{ service: VmService }>(`/api/services/${uuid}/actions`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      if (data.service) {
+        setService(data.service);
+        syncResizeFields(data.service);
+      } else {
+        const refreshed = await api<{ service: VmService }>(`/api/services/${uuid}`);
+        setService(refreshed.service);
+        syncResizeFields(refreshed.service);
+      }
+      const refreshedQuota = await api<{ quota: ResourceQuota }>("/api/quota");
+      setQuota(refreshedQuota.quota);
+      setNotice("Ресурсы увеличены");
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status !== 401) setError(caught.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const rows = service ? detailRows(service) : [];
+  const resizeReady = service && quota ? canSubmitResize(service, quota, resizeCpu, resizeMemoryGiB, resizeDiskGiB, resizeDataDiskGiB, resizeCephGiB) : false;
 
   return (
     <AppFrame>
@@ -116,10 +185,179 @@ export function ServiceDetail({ uuid }: { uuid: string }) {
               </button>
             )}
           </div>
+          {service && quota ? (
+            <section className="mt-4 border-t border-line pt-4">
+              <h2 className="text-sm font-medium text-paper">Увеличить ресурсы</h2>
+              {service.kind === "vm" && service.state !== "Stopped" ? (
+                <p className="mt-2 text-sm text-muted">Остановите сервер, чтобы изменить CPU, память или диск.</p>
+              ) : null}
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {service.kind === "vm" ? (
+                  <>
+                    <ResizeField
+                      label="CPU"
+                      hint={quotaHint(quota.cpu, "vCPU")}
+                      value={resizeCpu}
+                      min={service.cpuNum}
+                      max={service.cpuNum + quota.cpu.remaining}
+                      disabled={service.state !== "Stopped"}
+                      onChange={setResizeCpu}
+                    />
+                    <ResizeField
+                      label="Память, ГиБ"
+                      hint={quotaHint(quota.memoryGiB, "ГиБ")}
+                      value={resizeMemoryGiB}
+                      min={Math.round(service.memorySize / GIB)}
+                      max={Math.round(service.memorySize / GIB) + quota.memoryGiB.remaining}
+                      disabled={service.state !== "Stopped"}
+                      onChange={setResizeMemoryGiB}
+                    />
+                    <ResizeField
+                      label="Корневой диск, ГиБ"
+                      hint={quotaHint(quota.diskGiB, "ГиБ")}
+                      value={resizeDiskGiB}
+                      min={Math.max(1, Math.round((service.rootDiskSize ?? 0) / GIB))}
+                      max={Math.max(1, Math.round((service.rootDiskSize ?? 0) / GIB)) + quota.diskGiB.remaining}
+                      disabled={service.state !== "Stopped"}
+                      onChange={setResizeDiskGiB}
+                    />
+                    {(service.dataDiskSize ?? 0) > 0 ? (
+                      <ResizeField
+                        label="Диск данных, ГиБ"
+                        hint={quotaHint(quota.diskGiB, "ГиБ")}
+                        value={resizeDataDiskGiB}
+                        min={Math.max(1, Math.round((service.dataDiskSize ?? 0) / GIB))}
+                        max={
+                          Math.max(1, Math.round((service.dataDiskSize ?? 0) / GIB)) + quota.diskGiB.remaining
+                        }
+                        disabled={service.state !== "Stopped"}
+                        onChange={setResizeDataDiskGiB}
+                      />
+                    ) : null}
+                  </>
+                ) : null}
+                {service.kind === "namespace" ? (
+                  <>
+                    <ResizeField
+                      label="CPU"
+                      hint={quotaHint(quota.cpu, "vCPU")}
+                      value={resizeCpu}
+                      min={service.cpuNum}
+                      max={service.cpuNum + quota.cpu.remaining}
+                      onChange={setResizeCpu}
+                    />
+                    <ResizeField
+                      label="Память, ГиБ"
+                      hint={quotaHint(quota.memoryGiB, "ГиБ")}
+                      value={resizeMemoryGiB}
+                      min={Math.round(service.memorySize / GIB)}
+                      max={Math.round(service.memorySize / GIB) + quota.memoryGiB.remaining}
+                      onChange={setResizeMemoryGiB}
+                    />
+                  </>
+                ) : null}
+                {service.kind === "database" || service.kind === "ceph" ? (
+                  <ResizeField
+                    label="Ceph, ГиБ"
+                    hint={quotaHint(quota.cephGiB, "ГиБ")}
+                    value={resizeCephGiB}
+                    min={Math.max(1, Math.round(service.diskSize / GIB))}
+                    max={Math.max(1, Math.round(service.diskSize / GIB)) + quota.cephGiB.remaining}
+                    onChange={setResizeCephGiB}
+                  />
+                ) : null}
+              </div>
+              <button
+                type="button"
+                className="btn-primary mt-3"
+                disabled={busy || !resizeReady}
+                onClick={() => void submitResize()}
+              >
+                {busy ? "Сохраняем…" : "Увеличить"}
+              </button>
+            </section>
+          ) : null}
         </article>
       ) : null}
     </AppFrame>
   );
+}
+
+function ResizeField({
+  label,
+  hint,
+  value,
+  min,
+  max,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  value: number;
+  min: number;
+  max: number;
+  disabled?: boolean;
+  onChange: (value: number) => void;
+}) {
+  const cappedMax = Math.max(min, max);
+  return (
+    <label className="grid gap-1.5 text-sm">
+      <span className="text-muted">{label}</span>
+      <input
+        className="field"
+        type="number"
+        min={min}
+        max={cappedMax}
+        step={1}
+        disabled={disabled || cappedMax < min}
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+      />
+      <span className="text-xs text-muted">{hint}</span>
+    </label>
+  );
+}
+
+function canSubmitResize(
+  service: VmService,
+  quota: ResourceQuota,
+  cpu: number,
+  memoryGiB: number,
+  diskGiB: number,
+  dataDiskGiB: number,
+  cephGiB: number,
+): boolean {
+  if (service.kind === "vm") {
+    if (service.state !== "Stopped") return false;
+    const memoryCurrent = Math.round(service.memorySize / GIB);
+    const rootCurrent = Math.round((service.rootDiskSize ?? 0) / GIB);
+    const dataCurrent = Math.round((service.dataDiskSize ?? 0) / GIB);
+    const deltaCpu = cpu - service.cpuNum;
+    const deltaMemory = memoryGiB - memoryCurrent;
+    const deltaDisk = diskGiB - rootCurrent + (dataCurrent > 0 ? dataDiskGiB - dataCurrent : 0);
+    if (deltaCpu <= 0 && deltaMemory <= 0 && deltaDisk <= 0) return false;
+    if (deltaCpu > quota.cpu.remaining || deltaMemory > quota.memoryGiB.remaining || deltaDisk > quota.diskGiB.remaining) {
+      return false;
+    }
+    return true;
+  }
+  if (service.kind === "namespace") {
+    const memoryCurrent = Math.round(service.memorySize / GIB);
+    const deltaCpu = cpu - service.cpuNum;
+    const deltaMemory = memoryGiB - memoryCurrent;
+    if (deltaCpu <= 0 && deltaMemory <= 0) return false;
+    if (deltaCpu > quota.cpu.remaining || deltaMemory > quota.memoryGiB.remaining) return false;
+    return true;
+  }
+  if (service.kind === "database" || service.kind === "ceph") {
+    const current = Math.round(service.diskSize / GIB);
+    const delta = cephGiB - current;
+    if (delta <= 0) return false;
+    if (delta > quota.cephGiB.remaining) return false;
+    return true;
+  }
+  return false;
 }
 
 function detailRows(service: VmService): { label: string; value: string }[] {

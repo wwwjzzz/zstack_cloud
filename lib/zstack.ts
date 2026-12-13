@@ -26,6 +26,7 @@ import type {
   OfferingOption,
   PortalSession,
   ResourceQuota,
+  ServiceResize,
   VmService,
 } from "./types";
 
@@ -783,6 +784,178 @@ export class ZStackClient {
     await this.call("PUT", `/vm-instances/${uuid}/actions`, body);
   }
 
+  async resize(uuid: string, input: ServiceResize): Promise<VmService> {
+    assertUuid(uuid, "Услуга");
+    const service = await this.getService(uuid);
+    return this.applyResize(uuid, service, input);
+  }
+
+  async resizeService(uuid: string, input: ServiceResize): Promise<VmService> {
+    return this.resize(uuid, input);
+  }
+
+  private async applyResize(uuid: string, service: VmService, input: ServiceResize): Promise<VmService> {
+    if (service.kind === "vm") {
+      return this.resizeVm(uuid, service, input);
+    }
+    if (service.kind === "namespace") {
+      return this.resizeNamespace(uuid, service, input);
+    }
+    if (service.kind === "database" || service.kind === "ceph") {
+      return this.resizeVolume(uuid, service, input);
+    }
+    throw new ZStackError("Эту услугу нельзя увеличить", 400);
+  }
+
+  private async resizeVm(uuid: string, service: VmService, input: ServiceResize): Promise<VmService> {
+    const currentCpu = service.cpuNum;
+    const currentMemoryGiB = Math.round(service.memorySize / GIB);
+    const currentRootGiB = Math.round((service.rootDiskSize ?? 0) / GIB);
+    const currentDataGiB = Math.round((service.dataDiskSize ?? 0) / GIB);
+
+    const nextCpu = input.cpuNum;
+    const nextMemoryGiB = input.memoryGiB;
+    const nextRootGiB = input.diskGiB;
+    const nextDataGiB = input.dataDiskGiB;
+
+    if (
+      nextCpu === undefined &&
+      nextMemoryGiB === undefined &&
+      nextRootGiB === undefined &&
+      nextDataGiB === undefined
+    ) {
+      throw new ZStackError("Укажите CPU, память или диск больше текущих значений", 400);
+    }
+    if (input.cephGiB !== undefined) {
+      throw new ZStackError("Для виртуального сервера указывают CPU, память и диск", 400);
+    }
+    if (nextDataGiB !== undefined && currentDataGiB < 1) {
+      throw new ZStackError("У этой машины нет диска данных", 400);
+    }
+
+    assertNotBelow(nextCpu, currentCpu, "CPU", "vCPU");
+    assertNotBelow(nextMemoryGiB, currentMemoryGiB, "Память", "ГиБ");
+    assertNotBelow(nextRootGiB, currentRootGiB, "Корневой диск", "ГиБ");
+    assertNotBelow(nextDataGiB, currentDataGiB, "Диск данных", "ГиБ");
+
+    const deltaCpu = (nextCpu ?? currentCpu) - currentCpu;
+    const deltaMemoryGiB = (nextMemoryGiB ?? currentMemoryGiB) - currentMemoryGiB;
+    const deltaRootGiB = (nextRootGiB ?? currentRootGiB) - currentRootGiB;
+    const deltaDataGiB = (nextDataGiB ?? currentDataGiB) - currentDataGiB;
+    const deltaDiskGiB = deltaRootGiB + deltaDataGiB;
+
+    if (deltaCpu === 0 && deltaMemoryGiB === 0 && deltaDiskGiB === 0) {
+      throw new ZStackError("Укажите хотя бы одно значение больше текущего", 400);
+    }
+
+    if (
+      (deltaCpu > 0 || deltaMemoryGiB > 0 || deltaDiskGiB > 0) &&
+      service.state !== "Stopped"
+    ) {
+      throw new ZStackError("Остановите виртуальный сервер перед изменением ресурсов", 400);
+    }
+
+    const catalog = await this.listCatalog();
+    if (deltaCpu > 0) assertWithinQuota(deltaCpu, catalog.quota.cpu.remaining, "CPU", "vCPU");
+    if (deltaMemoryGiB > 0) {
+      assertWithinQuota(deltaMemoryGiB, catalog.quota.memoryGiB.remaining, "памяти", "ГиБ");
+    }
+    if (deltaDiskGiB > 0) assertWithinQuota(deltaDiskGiB, catalog.quota.diskGiB.remaining, "диска", "ГиБ");
+
+    if (this.endpoint !== DEMO_ENDPOINT) {
+      throw new ZStackError("Увеличение ресурсов виртуального сервера на этом узле пока недоступно", 501);
+    }
+
+    const params: Record<string, number> = {};
+    if (nextCpu !== undefined) params.cpuNum = nextCpu;
+    if (nextMemoryGiB !== undefined) params.memorySize = nextMemoryGiB * GIB;
+    if (nextRootGiB !== undefined) params.rootDiskSize = nextRootGiB * GIB;
+    if (nextDataGiB !== undefined) params.dataDiskSize = nextDataGiB * GIB;
+
+    const payload = await this.call("PUT", `/vm-instances/${uuid}/resize`, { params });
+    const vm = mapVm(inventoryOf<VmInventory>(payload) ?? {});
+    if (!vm) {
+      throw new ZStackError("Облако не вернуло обновлённый сервер", 502);
+    }
+    return this.decorateVm(vm);
+  }
+
+  private async resizeNamespace(uuid: string, service: VmService, input: ServiceResize): Promise<VmService> {
+    const currentCpu = service.cpuNum;
+    const currentMemoryGiB = Math.round(service.memorySize / GIB);
+    const nextCpu = input.cpuNum;
+    const nextMemoryGiB = input.memoryGiB;
+
+    if (nextCpu === undefined && nextMemoryGiB === undefined) {
+      throw new ZStackError("Укажите CPU или память больше текущих значений", 400);
+    }
+    if (input.diskGiB !== undefined || input.dataDiskGiB !== undefined || input.cephGiB !== undefined) {
+      throw new ZStackError("Для namespace указывают только CPU и память", 400);
+    }
+
+    assertNotBelow(nextCpu, currentCpu, "CPU", "vCPU");
+    assertNotBelow(nextMemoryGiB, currentMemoryGiB, "Память", "ГиБ");
+
+    const deltaCpu = (nextCpu ?? currentCpu) - currentCpu;
+    const deltaMemoryGiB = (nextMemoryGiB ?? currentMemoryGiB) - currentMemoryGiB;
+    if (deltaCpu === 0 && deltaMemoryGiB === 0) {
+      throw new ZStackError("Укажите хотя бы одно значение больше текущего", 400);
+    }
+
+    const catalog = await this.listCatalog();
+    if (deltaCpu > 0) assertWithinQuota(deltaCpu, catalog.quota.cpu.remaining, "CPU", "vCPU");
+    if (deltaMemoryGiB > 0) {
+      assertWithinQuota(deltaMemoryGiB, catalog.quota.memoryGiB.remaining, "памяти", "ГиБ");
+    }
+
+    if (this.endpoint !== DEMO_ENDPOINT) {
+      throw new ZStackError("Увеличение ресурсов namespace на этом узле пока недоступно", 501);
+    }
+
+    const params: Record<string, number> = {};
+    if (nextCpu !== undefined) params.cpuNum = nextCpu;
+    if (nextMemoryGiB !== undefined) params.memorySize = nextMemoryGiB * GIB;
+
+    const payload = await this.call("PUT", `/kubernetes-namespaces/${uuid}/resize`, { params });
+    const updated = mapNamespace(inventoryOf<NamespaceInventory>(payload) ?? {});
+    if (!updated) {
+      throw new ZStackError("Облако не вернуло обновлённый namespace", 502);
+    }
+    return updated;
+  }
+
+  private async resizeVolume(uuid: string, service: VmService, input: ServiceResize): Promise<VmService> {
+    const currentGiB = Math.round(service.diskSize / GIB);
+    const nextGiB = input.cephGiB;
+
+    if (nextGiB === undefined) {
+      throw new ZStackError("Укажите размер в Ceph больше текущего", 400);
+    }
+    if (input.cpuNum !== undefined || input.memoryGiB !== undefined || input.diskGiB !== undefined || input.dataDiskGiB !== undefined) {
+      throw new ZStackError("Для тома указывают только размер в Ceph", 400);
+    }
+
+    assertNotBelow(nextGiB, currentGiB, "Ceph", "ГиБ");
+    const deltaGiB = nextGiB - currentGiB;
+    if (deltaGiB === 0) {
+      throw new ZStackError("Укажите размер больше текущего", 400);
+    }
+
+    const catalog = await this.listCatalog();
+    assertWithinQuota(deltaGiB, catalog.quota.cephGiB.remaining, "Ceph", "ГиБ");
+
+    if (this.endpoint !== DEMO_ENDPOINT) {
+      throw new ZStackError("Увеличение тома Ceph на этом узле пока недоступно", 501);
+    }
+
+    const payload = await this.call("PUT", `/volumes/${uuid}/resize`, { params: { diskSize: nextGiB * GIB } });
+    const updated = mapPortalVolume(inventoryOf<VolumeInventory>(payload) ?? {});
+    if (!updated) {
+      throw new ZStackError("Облако не вернуло обновлённый том", 502);
+    }
+    return updated;
+  }
+
   async remove(uuid: string): Promise<void> {
     assertUuid(uuid, "Услуга");
     const current = await this.getVm(uuid);
@@ -1008,6 +1181,13 @@ function wholeNumber(value: number, label: string): number {
 function assertWithinQuota(requested: number, remaining: number, label: string, unit: string) {
   if (requested > remaining) {
     throw new ZStackError(`Квота ${label}: доступно ${remaining} ${unit}, запрошено ${requested}`, 400);
+  }
+}
+
+function assertNotBelow(next: number | undefined, current: number, label: string, unit: string) {
+  if (next === undefined) return;
+  if (!Number.isInteger(next) || next < current) {
+    throw new ZStackError(`${label}: текущее значение ${current} ${unit}, новое не может быть меньше`, 400);
   }
 }
 

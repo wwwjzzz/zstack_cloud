@@ -104,6 +104,14 @@ export type VmService = {
   poolName?: string;
 };
 
+export type ServiceResize = {
+  cpuNum?: number;
+  memoryGiB?: number;
+  diskGiB?: number;
+  dataDiskGiB?: number;
+  cephGiB?: number;
+};
+
 export type AccountQuotaInput = {
   cpu: number | null;
   memoryGiB: number | null;
