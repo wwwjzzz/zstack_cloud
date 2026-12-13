@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { startMock } from "../scripts/mock-zstack.mjs";
-import { matchesServiceFilter } from "../lib/format.ts";
+import { matchesAdminInventory, matchesServiceFilter } from "../lib/format.ts";
 import { ZStackClient, ZStackError, normalizeEndpoint, sha512Password } from "../lib/zstack.ts";
 import { DEMO_DOMAIN, DEMO_ENDPOINT } from "../lib/demo-user.ts";
 import { openSession, sealSession } from "../lib/session-crypto.ts";
@@ -240,6 +240,17 @@ test("service filters keep kind and state apart", () => {
   assert.equal(matchesServiceFilter(stopped, "ceph", "stopped"), false);
   assert.equal(matchesServiceFilter(namespace, "namespace", "active"), true);
   assert.equal(matchesServiceFilter(namespace, "namespace", "running"), false);
+});
+
+test("admin inventory filters name, owner and kind", () => {
+  const web = { name: "lab-web", accountName: "lab", kind: "vm" };
+  const invoices = { name: "invoices", accountName: "billing", kind: "namespace" };
+  const data = { name: "lab-data", accountName: "lab", kind: "ceph" };
+  assert.equal(matchesAdminInventory(web, { name: "web", account: "", kind: "all" }), true);
+  assert.equal(matchesAdminInventory(web, { name: "WEB", account: "lab", kind: "vm" }), true);
+  assert.equal(matchesAdminInventory(web, { name: "", account: "billing", kind: "all" }), false);
+  assert.equal(matchesAdminInventory(invoices, { name: "", account: "", kind: "namespace" }), true);
+  assert.equal(matchesAdminInventory(data, { name: "lab", account: "lab", kind: "vm" }), false);
 });
 
 test("terraform module describes volume and namespace services", () => {

@@ -30,6 +30,17 @@ export function matchesServiceFilter(
   return true;
 }
 
+export function matchesAdminInventory(
+  row: { name: string; accountName: string; kind: string },
+  query: { name: string; account: string; kind: ServiceKindFilter },
+): boolean {
+  const needle = query.name.trim().toLocaleLowerCase("ru");
+  if (needle && !row.name.toLocaleLowerCase("ru").includes(needle)) return false;
+  if (query.account && row.accountName !== query.account) return false;
+  if (query.kind !== "all" && row.kind !== query.kind) return false;
+  return true;
+}
+
 export function stateLabel(state: string): string {
   return STATES[state] ?? state;
 }

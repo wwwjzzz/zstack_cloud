@@ -13,6 +13,7 @@ const USER_LINKS = [
 
 const ADMIN_LINKS = [
   { href: "/admin", label: "Пользователи" },
+  { href: "/admin/services", label: "Услуги" },
   { href: "/admin/resources", label: "Ресурсы" },
 ];
 
