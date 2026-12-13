@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { assertDomainAllowed, DomainLoginError, parseDomainLogin } from "./domain.ts";
-import { handleDemo } from "./demo-cloud.ts";
+import { handleDemo, importQuotaLimits } from "./demo-cloud.ts";
+import { applyStoredTotals, primeDemoQuotaLimits, readAccountQuotas, writeAccountQuota, type StoredQuota } from "./quota-db.ts";
 import {
   ADMIN_ACCOUNT,
   ADMIN_ACCOUNT_UUID,
@@ -438,10 +439,16 @@ export class ZStackClient {
     };
     const capacity = body.capacity ?? {};
     const totals = { cpu: 0, memory: 0, disk: 0, ceph: 0 };
+    const storedQuotas = new Map((await readAccountQuotas()).map((row) => [row.accountUuid, row]));
     const accounts = (body.accounts ?? [])
       .filter((account) => account.uuid && account.name)
       .map((account) => {
         const accountUuid = account.uuid as string;
+        const stored = storedQuotas.get(accountUuid);
+        const cpuLimit = stored?.cpu ?? account.cpu;
+        const memoryLimit = stored?.memory ?? account.memory;
+        const diskLimit = stored?.disk ?? account.disk;
+        const cephLimit = stored?.ceph ?? account.ceph;
         const owned = (item: { accountUuid?: string }) => (item.accountUuid || DEMO_ACCOUNT_UUID) === accountUuid;
         const services = [
           ...(body.vms ?? []).filter(owned).map(mapVm),
@@ -465,10 +472,10 @@ export class ZStackClient {
           accountName: account.name as string,
           accountUuid,
           quota: quotaFromUsages([
-            { name: "vm.cpuNum", total: account.cpu, used: used.cpu },
-            { name: "vm.memorySize", total: account.memory, used: used.memory },
-            { name: "volume.capacity", total: account.disk, used: used.disk },
-            { name: "ceph.capacity", total: account.ceph, used: used.ceph },
+            { name: "vm.cpuNum", total: cpuLimit, used: used.cpu },
+            { name: "vm.memorySize", total: memoryLimit, used: used.memory },
+            { name: "volume.capacity", total: diskLimit, used: used.disk },
+            { name: "ceph.capacity", total: cephLimit, used: used.ceph },
           ]),
           services: services.sort((a, b) => createdAtValue(b.createdAt) - createdAtValue(a.createdAt)),
         };
@@ -608,6 +615,19 @@ export class ZStackClient {
         updateQuota: { name: spec.name, value: spec.value },
       });
     }
+    const record: StoredQuota = {
+      accountUuid,
+      cpu: input.cpu ?? -1,
+      memory: input.memoryGiB === null ? -1 : input.memoryGiB * GIB,
+      disk: input.diskGiB === null ? -1 : input.diskGiB * GIB,
+      ceph: input.cephGiB === null ? -1 : input.cephGiB * GIB,
+    };
+    try {
+      await writeAccountQuota(record);
+    } catch (error) {
+      throw new ZStackError(error instanceof Error ? error.message : "Не удалось записать квоту", 502);
+    }
+    importQuotaLimits([record]);
   }
 
   async listServices(): Promise<VmService[]> {
@@ -1159,7 +1179,8 @@ export class ZStackClient {
   }
 
   async resourceQuota(): Promise<ResourceQuota> {
-    const usages = await this.quotaUsages();
+    const stored = (await readAccountQuotas()).find((row) => row.accountUuid === this.accountUuid);
+    const usages = applyStoredTotals(await this.quotaUsages(), stored);
     const quota = quotaFromUsages(usages);
     if (!usages.some((item) => item.name === "ceph.capacity")) {
       const used = await this.cephUsedGiB();
@@ -1254,6 +1275,11 @@ export class ZStackClient {
 
   private async raw(method: string, path: string, body?: unknown, timeoutMs = 20_000) {
     if (this.endpoint === DEMO_ENDPOINT) {
+      try {
+        await primeDemoQuotaLimits((rows) => importQuotaLimits(rows));
+      } catch (error) {
+        throw new ZStackError(error instanceof Error ? error.message : "Нет связи с PostgreSQL, где хранятся квоты", 502);
+      }
       const result = handleDemo(method, path, body, this.sessionUuid);
       return {
         response: new Response(result.payload == null ? null : JSON.stringify(result.payload), {

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ADMIN_ACCOUNT_UUID, ADMIN_SESSION, DEMO_ACCOUNT_UUID, DEMO_SESSION } from "./demo-user.ts";
+import { resetQuotaCache } from "./quota-db.ts";
 
 const GIB = 1024 ** 3;
 const DEMO_CPU = 8;
@@ -182,6 +183,16 @@ function emptyState(): DemoState {
 export function resetDemoStore() {
   const globalStore = globalThis as typeof globalThis & { __zstackDemo?: DemoState };
   delete globalStore.__zstackDemo;
+  resetQuotaCache();
+}
+
+export function importQuotaLimits(rows: { accountUuid: string; cpu: number; memory: number; disk: number; ceph: number }[]) {
+  const cloud = state();
+  const known = new Set(ACCOUNTS.map((account) => account.uuid));
+  for (const row of rows) {
+    if (!known.has(row.accountUuid) || !isQuotaLimits(row)) continue;
+    cloud.quotas.set(row.accountUuid, { cpu: row.cpu, memory: row.memory, disk: row.disk, ceph: row.ceph });
+  }
 }
 
 function storeFile(): string | null {

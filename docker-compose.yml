@@ -1,0 +1,11 @@
+name: zstack-portal
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: zstack
+      POSTGRES_PASSWORD: zstack
+      POSTGRES_DB: zstack_portal
+    ports:
+      - "5433:5432"
