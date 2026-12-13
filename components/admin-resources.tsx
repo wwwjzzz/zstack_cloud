@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { AppFrame } from "@/components/app-frame";
 import { ApiError, api } from "@/lib/client-api";
-import type { AdminDirectory, QuotaWindow } from "@/lib/types";
+import { serviceKindLabel, serviceResourceUse, sumServiceResources, type ServiceResourceUse } from "@/lib/format";
+import type { AdminDirectory, QuotaWindow, VmService } from "@/lib/types";
 
 const RESOURCES = [
   { key: "cpu", label: "CPU", unit: "vCPU" },
@@ -11,6 +12,14 @@ const RESOURCES = [
   { key: "diskGiB", label: "Диск", unit: "ГиБ" },
   { key: "cephGiB", label: "Ceph", unit: "ГиБ" },
 ] as const;
+
+const SERVICE_KINDS = ["vm", "database", "ceph", "namespace"] as const;
+
+type ServiceRow = ServiceResourceUse & {
+  uuid: string;
+  name: string;
+  accountName: string;
+};
 
 export function AdminResources() {
   const [directory, setDirectory] = useState<AdminDirectory | null>(null);
@@ -103,6 +112,9 @@ export function AdminResources() {
               </tbody>
             </table>
           </section>
+          {SERVICE_KINDS.map((kind) => (
+            <ServiceUsageTable key={kind} kind={kind} rows={servicesOf(directory, kind)} />
+          ))}
         </>
       ) : null}
     </AppFrame>
@@ -145,4 +157,73 @@ function share(window: QuotaWindow): number {
 
 function pair(window: QuotaWindow): string {
   return `${window.used}/${window.limit ?? "∞"}`;
+}
+
+function servicesOf(directory: AdminDirectory, kind: (typeof SERVICE_KINDS)[number]): ServiceRow[] {
+  return directory.accounts
+    .flatMap((account) =>
+      account.services
+        .filter((service) => service.kind === kind)
+        .map((service) => serviceRow(account.accountName, service)),
+    )
+    .sort((a, b) => a.accountName.localeCompare(b.accountName, "ru") || a.name.localeCompare(b.name, "ru"));
+}
+
+function serviceRow(accountName: string, service: VmService): ServiceRow {
+  return {
+    uuid: service.uuid,
+    name: service.name,
+    accountName,
+    ...serviceResourceUse(service),
+  };
+}
+
+function ServiceUsageTable({ kind, rows }: { kind: (typeof SERVICE_KINDS)[number]; rows: ServiceRow[] }) {
+  const total = sumServiceResources(rows);
+  return (
+    <section className="card mt-4 overflow-x-auto p-4">
+      <h2 className="text-sm font-medium text-paper">{serviceKindLabel(kind)}</h2>
+      {rows.length === 0 ? <p className="mt-3 text-sm text-muted">Услуг нет.</p> : null}
+      <table className="mt-3 w-full min-w-[40rem] text-left text-sm">
+        <thead className="text-xs text-muted">
+          <tr>
+            <th className="py-2 pr-3 font-medium">Услуга</th>
+            <th className="py-2 pr-3 font-medium">Пользователь</th>
+            <th className="py-2 pr-3 font-medium">CPU</th>
+            <th className="py-2 pr-3 font-medium">Память</th>
+            <th className="py-2 pr-3 font-medium">Диск</th>
+            <th className="py-2 font-medium">Ceph</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.uuid} className="border-t border-line">
+              <td className="py-2 pr-3 text-paper">{row.name}</td>
+              <td className="py-2 pr-3 text-muted">{row.accountName}</td>
+              <UsageCells row={row} />
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr className="border-t border-line">
+            <td className="py-2 pr-3 font-medium text-paper">Итого</td>
+            <td className="py-2 pr-3 text-muted">{rows.length}</td>
+            <UsageCells row={total} strong />
+          </tr>
+        </tfoot>
+      </table>
+    </section>
+  );
+}
+
+function UsageCells({ row, strong }: { row: ServiceResourceUse; strong?: boolean }) {
+  const tone = strong ? "font-mono font-medium text-paper" : "font-mono text-muted";
+  return (
+    <>
+      <td className={`py-2 pr-3 ${tone}`}>{row.cpu}</td>
+      <td className={`py-2 pr-3 ${tone}`}>{row.memoryGiB}</td>
+      <td className={`py-2 pr-3 ${tone}`}>{row.diskGiB}</td>
+      <td className={`py-2 ${tone}`}>{row.cephGiB}</td>
+    </>
+  );
 }

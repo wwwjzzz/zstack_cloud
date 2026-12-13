@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { startMock } from "../scripts/mock-zstack.mjs";
-import { matchesAdminInventory, matchesServiceFilter, stateTone } from "../lib/format.ts";
+import { matchesAdminInventory, matchesServiceFilter, serviceResourceUse, stateTone, sumServiceResources } from "../lib/format.ts";
 import { ZStackClient, ZStackError, normalizeEndpoint, sha512Password } from "../lib/zstack.ts";
 import { DEMO_DOMAIN, DEMO_ENDPOINT } from "../lib/demo-user.ts";
 import { openSession, sealSession } from "../lib/session-crypto.ts";
@@ -278,6 +278,18 @@ test("admin inventory filters name, owner and kind", () => {
   assert.equal(stateTone("Stopped"), "off");
   assert.equal(stateTone("Starting"), "busy");
   assert.equal(stateTone("Destroyed"), "bad");
+});
+
+test("service resource tables sum cpu, memory, disk and ceph", () => {
+  const server = serviceResourceUse({ kind: "vm", cpuNum: 2, memorySize: 4 * 1024 ** 3, diskSize: 20 * 1024 ** 3 });
+  const namespace = serviceResourceUse({ kind: "namespace", cpuNum: 1, memorySize: 2 * 1024 ** 3, diskSize: 0 });
+  const volume = serviceResourceUse({ kind: "ceph", cpuNum: 0, memorySize: 0, diskSize: 10 * 1024 ** 3 });
+  const database = serviceResourceUse({ kind: "database", cpuNum: 0, memorySize: 0, diskSize: 15 * 1024 ** 3 });
+  assert.deepEqual(server, { cpu: 2, memoryGiB: 4, diskGiB: 20, cephGiB: 0 });
+  assert.deepEqual(namespace, { cpu: 1, memoryGiB: 2, diskGiB: 0, cephGiB: 0 });
+  assert.deepEqual(volume, { cpu: 0, memoryGiB: 0, diskGiB: 0, cephGiB: 10 });
+  const total = sumServiceResources([server, namespace, volume, database]);
+  assert.deepEqual(total, { cpu: 3, memoryGiB: 6, diskGiB: 20, cephGiB: 25 });
 });
 
 test("terraform module describes volume and namespace services", () => {
