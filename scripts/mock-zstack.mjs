@@ -122,6 +122,26 @@ export function startMock() {
         return;
       }
 
+      if (req.method === "PUT" && path === "/zstack/v1/ldap/login") {
+        const login = body.logInByLdap ?? {};
+        const known = login.password === "password" && (login.uid === "operator" || login.uid === "operator@corp.local" || login.uid === "cloud-admin");
+        if (known) {
+          send(200, {
+            inventory: { uuid: sessionUuid, accountUuid: "d".repeat(32) },
+            accountInventory: { name: login.uid, type: login.uid === "cloud-admin" ? "SystemAdmin" : "Normal" },
+          });
+        } else if (login.uid === "unbound") {
+          send(401, {
+            error: { code: "LDAP.1001", description: "The ldapUid does not have a binding account." },
+          });
+        } else {
+          send(401, {
+            error: { code: "ID.1000", description: "Login validation failed in LDAP" },
+          });
+        }
+        return;
+      }
+
       if ((req.headers.authorization ?? "") !== `OAuth ${sessionUuid}`) {
         send(401, { error: { code: "ID.1001", description: "Session expired" } });
         return;

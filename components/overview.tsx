@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AppFrame } from "@/components/app-frame";
+import { ServiceIcon } from "@/components/service-icon";
 import { ApiError, api } from "@/lib/client-api";
 import { serviceSummary, stateLabel } from "@/lib/format";
 import type { ResourceQuota, VmService } from "@/lib/types";
@@ -33,12 +34,15 @@ export function Overview() {
 
   return (
     <AppFrame>
-      <header className="flex flex-wrap items-center justify-between gap-3">
+      <header className="flex items-center justify-between gap-3">
         <h1 className="page-title">Обзор</h1>
         <Link href="/catalog" className="btn-primary">
           Выбрать услугу
         </Link>
       </header>
+      <p className="mt-2 text-sm text-muted">
+        {services ? `${services.length} · ${running} работают · ${stopped} остановлены` : "Загрузка…"}
+      </p>
 
       {error ? (
         <p role="alert" className="mt-4 text-sm text-danger">
@@ -46,23 +50,11 @@ export function Overview() {
         </p>
       ) : null}
 
-      <section className="mt-5 grid grid-cols-3 gap-2">
-        <Stat label="Всего" value={services ? String(services.length) : "…"} />
-        <Stat label="Работают" value={services ? String(running) : "…"} />
-        <Stat label="Остановлены" value={services ? String(stopped) : "…"} />
-      </section>
-
-      <section className="mt-6">
-        <h2 className="text-sm font-medium text-paper">
-          Ресурсы
-          {account ? <span className="font-normal text-muted"> · {account.accountName}</span> : null}
-        </h2>
-        <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          <Meter label="CPU" unit="vCPU" window={account?.quota.cpu} />
-          <Meter label="Память" unit="ГиБ" window={account?.quota.memoryGiB} />
-          <Meter label="Диск" unit="ГиБ" window={account?.quota.diskGiB} />
-          <Meter label="Ceph" unit="ГиБ" window={account?.quota.cephGiB} />
-        </div>
+      <section className="card mt-5 divide-y divide-line">
+        <Meter label="CPU" unit="vCPU" window={account?.quota.cpu} />
+        <Meter label="Память" unit="ГиБ" window={account?.quota.memoryGiB} />
+        <Meter label="Диск" unit="ГиБ" window={account?.quota.diskGiB} />
+        <Meter label="Ceph" unit="ГиБ" window={account?.quota.cephGiB} />
       </section>
 
       <section className="mt-6">
@@ -79,10 +71,13 @@ export function Overview() {
           <p className="mt-3 text-sm text-muted">Услуг пока нет.</p>
         ) : null}
         {recent.length > 0 ? (
-          <ul className="card mt-3 divide-y divide-line">
+          <ul className="mt-3 grid gap-3">
             {recent.map((service) => (
-              <li key={service.uuid} className="flex items-center justify-between gap-3 px-4 py-3">
-                <div className="min-w-0">
+              <li key={service.uuid} className="card flex items-center gap-3 px-4 py-3">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-ink text-paper">
+                  <ServiceIcon name={service.kind} />
+                </span>
+                <div className="min-w-0 flex-1">
                   <p className="truncate text-sm text-paper">{service.name}</p>
                   <p className="mt-0.5 truncate font-mono text-xs text-muted">{serviceSummary(service)}</p>
                 </div>
@@ -97,15 +92,6 @@ export function Overview() {
         ) : null}
       </section>
     </AppFrame>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <article className="card px-3 py-3 sm:px-4">
-      <p className="text-xs text-muted">{label}</p>
-      <p className="mt-1 font-mono text-2xl text-paper">{value}</p>
-    </article>
   );
 }
 
@@ -125,18 +111,17 @@ function Meter({
     used === undefined
       ? "Загрузка…"
       : limit === null
-        ? `использовано ${used} ${unit}, квота не ограничена`
-        : `использовано ${used} из ${limit} ${unit}`;
+        ? `${used} ${unit}, без лимита`
+        : `${used} из ${limit} ${unit}`;
 
   return (
-    <article className="card px-3 py-3 sm:px-4">
-      <p className="text-xs text-muted">{label}</p>
-      <p className="mt-1 font-mono text-2xl text-paper">{used === undefined ? "…" : used}</p>
-      <p className="mt-0.5 text-xs text-muted">
-        {used === undefined ? "Загрузка…" : limit === null ? `${unit}, без лимита` : `использовано из ${limit} ${unit}`}
-      </p>
+    <div className="px-4 py-3">
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="text-sm text-paper">{label}</p>
+        <p className="font-mono text-xs text-muted">{summary}</p>
+      </div>
       <div
-        className="mt-3 h-1.5 overflow-hidden rounded-full bg-line"
+        className="mt-2 h-1 overflow-hidden rounded-full bg-line"
         role="meter"
         aria-label={label}
         aria-valuemin={0}
@@ -146,6 +131,6 @@ function Meter({
       >
         <div className="h-full rounded-full bg-tide" style={{ width: `${ratio * 100}%` }} />
       </div>
-    </article>
+    </div>
   );
 }

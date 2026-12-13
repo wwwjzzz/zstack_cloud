@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
 import { startMock } from "../scripts/mock-zstack.mjs";
 import { ZStackClient, ZStackError, normalizeEndpoint, sha512Password } from "../lib/zstack.ts";
-import { DEMO_ENDPOINT } from "../lib/demo-user.ts";
+import { DEMO_DOMAIN, DEMO_ENDPOINT } from "../lib/demo-user.ts";
+import { openSession, sealSession } from "../lib/session-crypto.ts";
 
 const KNOWN_PASSWORD_HASH =
   "b109f3bbbc244eb82441917ed06d618b9008dd09b3befd1b5e07394c706a8bb980b1d7785e5976ec049b46df5f1326af5a2ea6d103fd07c95385ffab0cacbc86";
@@ -234,4 +235,124 @@ test("login, catalog, deploy, stop, start and delete a service", async () => {
   const empty = await client.listServices();
   assert.equal(empty.length, 0);
   await client.logout();
+});
+
+test("domain login stays local for the demo domain and reaches LDAP for a real domain", async () => {
+  const local = await ZStackClient.login("http://192.168.0.10:8080", "demo", "demo", {
+    method: "domain",
+    domain: "Demo.Local",
+  });
+  assert.equal(local.endpoint, DEMO_ENDPOINT);
+  assert.equal(local.loginMethod, "domain");
+  assert.equal(local.domain, DEMO_DOMAIN);
+  assert.equal(local.role, "user");
+  assert.equal(local.accountName, "demo");
+
+  await assert.rejects(
+    () => ZStackClient.login(cloud.endpoint, "demo", "nope", { method: "domain", domain: DEMO_DOMAIN }),
+    (error: unknown) => error instanceof ZStackError && error.message === "Неверная учётная запись или пароль",
+  );
+  await assert.rejects(
+    () => ZStackClient.login(cloud.endpoint, "demo", "demo", { method: "domain", domain: "not a domain" }),
+    (error: unknown) => error instanceof ZStackError && /Укажите домен/.test(error.message),
+  );
+  await assert.rejects(
+    () => ZStackClient.login(cloud.endpoint, "a@evil.com", "password", { method: "domain", domain: "corp.local" }),
+    (error: unknown) => error instanceof ZStackError && /не совпадает/.test(error.message),
+  );
+  await assert.rejects(
+    () => ZStackClient.login(cloud.endpoint, "admin", "admin", { method: "domain", domain: "corp.local" }),
+    (error: unknown) => error instanceof ZStackError && error.message === "Неверная учётная запись или пароль",
+  );
+
+  const downLevel = await ZStackClient.login(cloud.endpoint, "CORP\\operator", "password", {
+    method: "domain",
+    domain: "corp.local",
+  });
+  assert.equal(downLevel.loginMethod, "domain");
+  assert.equal(downLevel.domain, "corp.local");
+  assert.equal(downLevel.accountName, "operator");
+  assert.equal(downLevel.role, "user");
+  assert.equal(downLevel.endpoint, cloud.endpoint);
+
+  const upn = await ZStackClient.login(cloud.endpoint, "operator@corp.local", "password", {
+    method: "domain",
+    domain: "corp.local",
+  });
+  assert.equal(upn.accountName, "operator");
+  assert.equal(upn.role, "user");
+
+  const domainAdmin = await ZStackClient.login(cloud.endpoint, "cloud-admin", "password", {
+    method: "domain",
+    domain: "corp.local",
+  });
+  assert.equal(domainAdmin.role, "admin");
+
+  await assert.rejects(
+    () => ZStackClient.login(cloud.endpoint, "unbound", "password", { method: "domain", domain: "corp.local" }),
+    (error: unknown) => error instanceof ZStackError && /не привязан/.test(error.message),
+  );
+
+  const previous = process.env.AUTH_DOMAINS;
+  process.env.AUTH_DOMAINS = "corp.local";
+  try {
+    await assert.rejects(
+      () => ZStackClient.login("http://127.0.0.1:9", "operator", "password", { method: "domain", domain: "evil.local" }),
+      (error: unknown) => error instanceof ZStackError && error.status === 403,
+    );
+    const allowed = await ZStackClient.login(cloud.endpoint, "operator", "password", {
+      method: "domain",
+      domain: "corp.local",
+    });
+    assert.equal(allowed.domain, "corp.local");
+  } finally {
+    if (previous === undefined) delete process.env.AUTH_DOMAINS;
+    else process.env.AUTH_DOMAINS = previous;
+  }
+});
+
+test("session cookie keeps a domain login and reads an older account session as a local account", () => {
+  const previous = process.env.SESSION_SECRET;
+  process.env.SESSION_SECRET = "test-session-secret-value";
+  try {
+    const domain = sealSession({
+      endpoint: "http://10.0.0.8:8080",
+      sessionUuid: "a".repeat(32),
+      accountName: "operator",
+      accountUuid: "b".repeat(32),
+      role: "user",
+      loginMethod: "domain",
+      domain: "corp.local",
+    });
+    const opened = openSession(domain);
+    assert.equal(opened?.loginMethod, "domain");
+    assert.equal(opened?.domain, "corp.local");
+    assert.equal(opened?.accountName, "operator");
+
+    const account = sealSession({
+      endpoint: "http://10.0.0.8:8080",
+      sessionUuid: "c".repeat(32),
+      accountName: "demo",
+      accountUuid: "d".repeat(32),
+      role: "user",
+      loginMethod: "account",
+    });
+    const local = openSession(account);
+    assert.equal(local?.loginMethod, "account");
+    assert.equal(local?.domain, undefined);
+
+    const legacy = sealSession({
+      endpoint: "http://10.0.0.8:8080",
+      sessionUuid: "e".repeat(32),
+      accountName: "demo",
+      accountUuid: "f".repeat(32),
+      role: "user",
+    } as Parameters<typeof sealSession>[0]);
+    const upgraded = openSession(legacy);
+    assert.equal(upgraded?.loginMethod, "account");
+    assert.equal(upgraded?.role, "user");
+  } finally {
+    if (previous === undefined) delete process.env.SESSION_SECRET;
+    else process.env.SESSION_SECRET = previous;
+  }
 });

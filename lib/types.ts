@@ -1,11 +1,15 @@
 export type AccountRole = "admin" | "user";
 
+export type LoginMethod = "account" | "domain";
+
 export type PortalSession = {
   endpoint: string;
   sessionUuid: string;
   accountName: string;
   accountUuid: string;
   role: AccountRole;
+  loginMethod: LoginMethod;
+  domain?: string;
 };
 
 export type ImageOption = {

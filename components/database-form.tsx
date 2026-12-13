@@ -78,7 +78,6 @@ export function DatabaseForm() {
         Каталог
       </Link>
       <h1 className="page-title mt-2">База данных</h1>
-      <p className="mt-2 text-sm text-muted">Кластер уже создан. Укажите базу и место в Ceph в пределах квоты Ceph.</p>
 
       {!catalog && !error ? <p className="mt-5 text-sm text-muted">Загрузка…</p> : null}
       {error ? (

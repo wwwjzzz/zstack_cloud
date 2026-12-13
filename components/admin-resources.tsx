@@ -27,7 +27,6 @@ export function AdminResources() {
   return (
     <AppFrame>
       <h1 className="page-title">Ресурсы</h1>
-      <p className="mt-2 text-sm text-muted">Общий объём облака и сколько уже выделено пользователям.</p>
       {error ? (
         <p role="alert" className="mt-4 text-sm text-danger">
           {error}
@@ -113,17 +112,17 @@ export function AdminResources() {
 function Diagram({ label, unit, window }: { label: string; unit: string; window: QuotaWindow }) {
   const ratio = share(window);
   return (
-    <article className="card flex flex-col items-center px-3 py-4">
+    <article className="card flex flex-col items-center px-3 py-3">
       <h2 className="text-sm text-paper">{label}</h2>
       <div
-        className="relative mt-3 size-28"
+        className="relative mt-2 size-20"
         role="img"
         aria-label={`${label}: выделено ${window.used} из ${window.limit ?? "без лимита"} ${unit}`}
       >
         <div
           className="size-full rounded-full"
           style={{
-            background: `conic-gradient(#2c7478 0deg ${ratio * 3.6}deg, #c5e0e1 ${ratio * 3.6}deg 360deg)`,
+            background: `conic-gradient(#1c1f23 0deg ${ratio * 3.6}deg, #e1e3e6 ${ratio * 3.6}deg 360deg)`,
           }}
         />
         <div className="absolute inset-[0.7rem] flex items-center justify-center rounded-full bg-panel">

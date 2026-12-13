@@ -35,12 +35,17 @@ export function openSession(token: string | undefined): PortalSession | null {
     if (!data.endpoint || !data.sessionUuid || !data.accountName || !data.accountUuid) {
       return null;
     }
+    const loginMethod = data.loginMethod === "domain" ? "domain" : "account";
+    const domain =
+      loginMethod === "domain" && typeof data.domain === "string" && data.domain ? data.domain : undefined;
     return {
       endpoint: data.endpoint,
       sessionUuid: data.sessionUuid,
       accountName: data.accountName,
       accountUuid: data.accountUuid,
       role: data.role === "admin" ? "admin" : "user",
+      loginMethod,
+      ...(domain ? { domain } : {}),
     };
   } catch {
     return null;

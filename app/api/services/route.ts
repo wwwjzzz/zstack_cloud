@@ -17,7 +17,12 @@ export async function POST(request: Request) {
   const gate = await clientFromSession();
   if (!gate.client) return gate.response;
   const body = (await request.json().catch(() => null)) as
-    | (Partial<DeployInput> & { clusterUuid?: unknown; cephPoolUuid?: unknown; cephGiB?: unknown })
+    | (Omit<Partial<DeployInput>, "kind"> & {
+        kind?: string;
+        clusterUuid?: unknown;
+        cephPoolUuid?: unknown;
+        cephGiB?: unknown;
+      })
     | null;
   if (body?.kind === "database") {
     if (
@@ -82,7 +87,7 @@ export async function POST(request: Request) {
   if (!body || (body.kind !== "vm" && body.kind !== "vm-disk")) {
     return NextResponse.json({ error: "Неизвестная услуга" }, { status: 400 });
   }
-  const kind: ServiceKind = body.kind;
+  const kind: ServiceKind = body.kind === "vm-disk" ? "vm-disk" : "vm";
   if (
     typeof body.name !== "string" ||
     typeof body.imageUuid !== "string" ||

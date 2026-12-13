@@ -27,7 +27,7 @@ export function fail(error: unknown): NextResponse {
     return NextResponse.json({ pending: true, error: error.message }, { status: 202 });
   }
   if (error instanceof ZStackError) {
-    const status = error.status === 401 ? 401 : error.status >= 500 ? 502 : 400;
+    const status = error.status === 401 || error.status === 403 ? error.status : error.status >= 500 ? 502 : 400;
     const response = NextResponse.json({ error: error.message }, { status });
     if (error.code === "ID.1001") {
       response.cookies.set(SESSION_COOKIE, "", sessionCookieOptions(0));

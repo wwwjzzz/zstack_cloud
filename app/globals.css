@@ -1,23 +1,23 @@
 @import "tailwindcss";
 
 :root {
-  --background: #e7f3f3;
-  --foreground: #243e40;
+  --background: #f3f4f5;
+  --foreground: #1c1f23;
 }
 
 @theme inline {
   --font-sans: var(--font-manrope), "Segoe UI", sans-serif;
   --font-mono: var(--font-plex), ui-monospace, monospace;
-  --color-ink: #f7fcfc;
-  --color-panel: #f8fcfc;
-  --color-panel-2: #85ced1;
-  --color-line: #c5e0e1;
-  --color-paper: #243e40;
-  --color-muted: #5f7c7e;
-  --color-copper: #85ced1;
-  --color-tide: #2c7478;
-  --color-sage: #3f8f7a;
-  --color-danger: #c48b80;
+  --color-ink: #eceef0;
+  --color-panel: #ffffff;
+  --color-panel-2: #e7e9ec;
+  --color-line: #e1e3e6;
+  --color-paper: #1c1f23;
+  --color-muted: #6b7178;
+  --color-copper: #1c1f23;
+  --color-tide: #1c1f23;
+  --color-sage: #2f6b4e;
+  --color-danger: #8c4038;
 }
 
 html {
@@ -42,15 +42,15 @@ body {
   width: 100%;
   border: 1px solid var(--color-line);
   border-radius: 0.5rem;
-  background: #fbfeff;
+  background: #fff;
   color: var(--color-paper);
   padding: 0.55rem 0.7rem;
   outline: none;
 }
 
 .field:focus {
-  border-color: var(--color-copper);
-  box-shadow: 0 0 0 3px rgba(133, 206, 209, 0.45);
+  border-color: #1c1f23;
+  box-shadow: 0 0 0 3px rgba(28, 31, 35, 0.1);
 }
 
 .btn-primary,
@@ -68,8 +68,8 @@ body {
 }
 
 .btn-primary {
-  background: var(--color-copper);
-  color: #1a3334;
+  background: #1c1f23;
+  color: #f6f6f5;
   font-weight: 600;
 }
 
@@ -83,7 +83,7 @@ body {
 .btn-ghost {
   border: 1px solid var(--color-line);
   color: var(--color-paper);
-  background: transparent;
+  background: #fff;
 }
 
 .btn-ghost:hover:not(:disabled) {
@@ -92,7 +92,7 @@ body {
 
 .btn-danger {
   background: var(--color-danger);
-  color: #3a2422;
+  color: #fff;
   font-weight: 600;
 }
 

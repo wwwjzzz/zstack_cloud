@@ -73,10 +73,8 @@ export function NamespaceForm() {
       <Link href="/catalog" className="text-sm text-muted hover:text-paper">
         Каталог
       </Link>
-      <h1 className="page-title mt-2">Namespace в Kubernetes</h1>
-      <p className="mt-2 text-sm text-muted">
-        Кластер уже создан. Имя — латиница в нижнем регистре. CPU и память резервируются из квоты.
-      </p>
+      <h1 className="page-title mt-2">Namespace</h1>
+      <p className="mt-2 text-sm text-muted">Имя — латиница в нижнем регистре.</p>
 
       {!catalog && !error ? <p className="mt-5 text-sm text-muted">Загрузка…</p> : null}
       {error ? (

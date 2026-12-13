@@ -5,7 +5,7 @@ export default function LoginPage() {
     <div className="flex min-h-dvh items-center justify-center px-4 py-10">
       <div className="w-full max-w-sm">
         <h1 className="page-title">Вход</h1>
-        <p className="mt-2 text-sm text-muted">Заказ виртуальных машин в частном облаке ZStack.</p>
+        <p className="mt-2 text-sm text-muted">Учётная запись или домен.</p>
         <div className="mt-6">
           <LoginForm />
         </div>

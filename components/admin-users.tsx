@@ -21,7 +21,6 @@ export function AdminUsers() {
   return (
     <AppFrame>
       <h1 className="page-title">Пользователи</h1>
-      <p className="mt-2 text-sm text-muted">Все учётные записи и услуги, которые они развернули.</p>
       {error ? (
         <p role="alert" className="mt-4 text-sm text-danger">
           {error}

@@ -8,5 +8,7 @@ export async function GET() {
     accountName: gate.session.accountName,
     endpoint: gate.session.endpoint,
     role: gate.session.role,
+    loginMethod: gate.session.loginMethod,
+    domain: gate.session.domain ?? null,
   });
 }

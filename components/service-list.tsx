@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { AppFrame } from "@/components/app-frame";
+import { ServiceIcon } from "@/components/service-icon";
 import { ApiError, api } from "@/lib/client-api";
 import { formatDate, serviceSummary, stateLabel } from "@/lib/format";
 import type { VmService } from "@/lib/types";
@@ -89,21 +90,23 @@ export function ServiceList() {
             const locked = busy === service.uuid;
             const confirming = confirmUuid === service.uuid;
             return (
-              <li key={service.uuid} className="card p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <h2 className="truncate text-sm font-medium text-paper">{service.name}</h2>
-                    <p className="mt-1 text-sm text-muted">{serviceSummary(service)}</p>
-                    {service.description ? <p className="mt-1 truncate text-sm text-muted">{service.description}</p> : null}
-                    <p className="mt-1 text-xs text-muted">{formatDate(service.createdAt)}</p>
-                  </div>
+              <li key={service.uuid} className="card px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-ink text-paper">
+                    <ServiceIcon name={service.kind} />
+                  </span>
+                  <h2 className="min-w-0 flex-1 truncate text-sm text-paper">{service.name}</h2>
                   <span
                     className={`shrink-0 text-sm ${service.state === "Running" || service.state === "Active" ? "text-sage" : "text-muted"}`}
                   >
                     {stateLabel(service.state)}
                   </span>
                 </div>
-                <div className="mt-3 flex flex-wrap gap-2">
+                <p className="mt-0.5 truncate text-xs text-muted">
+                  {serviceSummary(service)}
+                  {service.description ? ` · ${service.description}` : ""} · {formatDate(service.createdAt)}
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
                   {service.kind === "vm" && service.state === "Stopped" ? (
                     <button type="button" className="btn-ghost" disabled={locked} onClick={() => void run(service.uuid, "start")}>
                       Запустить

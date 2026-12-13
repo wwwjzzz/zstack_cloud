@@ -4,7 +4,6 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, setUnauthorizedHandler } from "@/lib/client-api";
-import { DEMO_ENDPOINT } from "@/lib/demo-user";
 
 const USER_LINKS = [
   { href: "/", label: "Обзор" },
@@ -17,7 +16,13 @@ const ADMIN_LINKS = [
   { href: "/admin/resources", label: "Ресурсы" },
 ];
 
-type Me = { accountName: string; endpoint: string; role?: "admin" | "user" };
+type Me = {
+  accountName: string;
+  endpoint: string;
+  role?: "admin" | "user";
+  loginMethod?: "account" | "domain";
+  domain?: string | null;
+};
 
 export function AppFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -37,22 +42,17 @@ export function AppFrame({ children }: { children: React.ReactNode }) {
     router.refresh();
   }
 
-  const cloud = me?.endpoint === DEMO_ENDPOINT ? "Локальное облако" : me?.endpoint;
+  const who = me?.loginMethod === "domain" && me.domain ? `${me.accountName}@${me.domain}` : me?.accountName;
   const links = me?.role === "admin" ? ADMIN_LINKS : USER_LINKS;
 
   return (
     <div className="min-h-full">
-      <header className="sticky top-0 z-10 border-b border-line bg-ink/95 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center">
-          <div className="flex items-center justify-between gap-3">
-            <Link href="/" className="text-sm font-semibold tracking-tight text-paper">
-              ZStack
-            </Link>
-            <button type="button" onClick={() => void logout()} className="text-sm text-muted hover:text-paper sm:hidden">
-              Выйти
-            </button>
-          </div>
-          <nav className="flex gap-1">
+      <header className="sticky top-0 z-10 bg-[#f3f4f5]/90 backdrop-blur">
+        <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+          <Link href={me?.role === "admin" ? "/admin" : "/"} className="text-sm font-semibold tracking-tight text-paper">
+            ZStack
+          </Link>
+          <nav className="flex flex-wrap gap-1">
             {links.map((link) => {
               const active = link.href === "/admin" ? pathname === "/admin" : pathname === link.href;
               return (
@@ -61,7 +61,7 @@ export function AppFrame({ children }: { children: React.ReactNode }) {
                   href={link.href}
                   aria-current={active ? "page" : undefined}
                   className={`rounded-md px-3 py-1.5 text-sm ${
-                    active ? "bg-panel-2 text-paper" : "text-muted hover:text-paper"
+                    active ? "bg-paper text-white" : "text-muted hover:text-paper"
                   }`}
                 >
                   {link.label}
@@ -69,24 +69,15 @@ export function AppFrame({ children }: { children: React.ReactNode }) {
               );
             })}
           </nav>
-          {me ? (
-            <p className="truncate text-xs text-muted sm:hidden">
-              {me.accountName}
-              {cloud ? ` · ${cloud}` : ""}
-            </p>
-          ) : null}
-          <div className="hidden min-w-0 items-center gap-3 sm:ml-auto sm:flex">
-            <p className="truncate text-sm text-muted">
-              <span className="text-paper">{me?.accountName ?? "…"}</span>
-              {cloud ? <span> · {cloud}</span> : null}
-            </p>
+          <div className="ml-auto flex min-w-0 items-center gap-3">
+            <p className="truncate text-sm text-muted">{who ?? "…"}</p>
             <button type="button" onClick={() => void logout()} className="shrink-0 text-sm text-tide hover:text-paper">
               Выйти
             </button>
           </div>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-5xl px-4 py-6">{children}</main>
+      <main className="mx-auto w-full max-w-3xl px-4 py-6">{children}</main>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { assertDomainAllowed, DomainLoginError, parseDomainLogin } from "./domain.ts";
 import { handleDemo } from "./demo-cloud.ts";
 import {
   ADMIN_ACCOUNT,
@@ -7,6 +8,7 @@ import {
   ADMIN_SESSION,
   DEMO_ACCOUNT,
   DEMO_ACCOUNT_UUID,
+  DEMO_DOMAIN,
   DEMO_ENDPOINT,
   DEMO_PASSWORD,
   DEMO_SESSION,
@@ -21,6 +23,7 @@ import type {
   ImageOption,
   NetworkOption,
   OfferingOption,
+  PortalSession,
   ResourceQuota,
   VmService,
 } from "./types";
@@ -122,6 +125,16 @@ function isErrorBody(payload: unknown): payload is ErrorBody {
       (payload as ErrorBody).error &&
       typeof (payload as ErrorBody).error === "object",
   );
+}
+
+function humanLoginMessage(code: string | undefined, message: string): string {
+  if (/binding account|ldapUid does not have/i.test(message)) {
+    return "Пользователь домена не привязан к учётной записи ZStack";
+  }
+  if (code === "ID.1000" || /login validation failed in ldap/i.test(message)) {
+    return "Неверная учётная запись или пароль";
+  }
+  return message;
 }
 
 function messageFrom(status: number, payload: unknown): { message: string; code?: string } {
@@ -275,7 +288,15 @@ export class ZStackClient {
     this.accountUuid = accountUuid;
   }
 
-  static async login(endpointInput: string, accountName: string, password: string) {
+  static async login(
+    endpointInput: string,
+    accountName: string,
+    password: string,
+    options?: { method?: "account" | "domain"; domain?: string },
+  ): Promise<PortalSession> {
+    if (options?.method === "domain") {
+      return ZStackClient.loginByDomain(endpointInput, options.domain ?? "", accountName, password);
+    }
     const account = accountName.trim();
     if (!account || !password) {
       throw new ZStackError("Укажите учётную запись и пароль", 400);
@@ -287,6 +308,7 @@ export class ZStackClient {
         accountUuid: ADMIN_ACCOUNT_UUID,
         accountName: account,
         role: "admin" as const,
+        loginMethod: "account" as const,
       };
     }
     if (account === DEMO_ACCOUNT) {
@@ -299,6 +321,7 @@ export class ZStackClient {
         accountUuid: DEMO_ACCOUNT_UUID,
         accountName: account,
         role: "user" as const,
+        loginMethod: "account" as const,
       };
     }
     const endpoint = normalizeEndpoint(endpointInput);
@@ -319,6 +342,70 @@ export class ZStackClient {
       accountUuid: inventory.accountUuid ?? "",
       accountName: account,
       role: "user" as const,
+      loginMethod: "account" as const,
+    };
+  }
+
+  private static async loginByDomain(
+    endpointInput: string,
+    domainInput: string,
+    username: string,
+    password: string,
+  ): Promise<PortalSession> {
+    if (!password) {
+      throw new ZStackError("Укажите пользователя домена и пароль", 400);
+    }
+    let identity;
+    try {
+      identity = parseDomainLogin(domainInput, username);
+    } catch (error) {
+      if (error instanceof DomainLoginError) throw new ZStackError(error.message, error.status);
+      throw error;
+    }
+    if (identity.domain === DEMO_DOMAIN && identity.accountName === DEMO_ACCOUNT) {
+      if (password !== DEMO_PASSWORD) {
+        throw new ZStackError("Неверная учётная запись или пароль", 401, "ID.1000");
+      }
+      return {
+        endpoint: DEMO_ENDPOINT,
+        sessionUuid: DEMO_SESSION,
+        accountUuid: DEMO_ACCOUNT_UUID,
+        accountName: identity.accountName,
+        role: "user" as const,
+        loginMethod: "domain" as const,
+        domain: identity.domain,
+      };
+    }
+    try {
+      assertDomainAllowed(identity.domain);
+    } catch (error) {
+      if (error instanceof DomainLoginError) throw new ZStackError(error.message, error.status);
+      throw error;
+    }
+    const endpoint = normalizeEndpoint(endpointInput);
+    const client = new ZStackClient(endpoint, null);
+    const payload = await client.call("PUT", "/ldap/login", {
+      logInByLdap: {
+        uid: identity.uid,
+        password,
+      },
+    });
+    const inventory = inventoryOf<{ uuid?: string; accountUuid?: string }>(payload);
+    if (!inventory?.uuid) {
+      throw new ZStackError("ZStack не вернул сессию", 502);
+    }
+    const accountType =
+      payload && typeof payload === "object" && "accountInventory" in payload
+        ? (payload as { accountInventory?: { type?: string } }).accountInventory?.type
+        : undefined;
+    return {
+      endpoint,
+      sessionUuid: inventory.uuid,
+      accountUuid: inventory.accountUuid ?? "",
+      accountName: identity.accountName,
+      role: accountType === "SystemAdmin" ? ("admin" as const) : ("user" as const),
+      loginMethod: "domain" as const,
+      domain: identity.domain,
     };
   }
 
@@ -486,7 +573,7 @@ export class ZStackClient {
     const cpuNum = wholeNumber(input.cpuNum, "Количество CPU");
     const memoryGiB = wholeNumber(input.memoryGiB, "Память");
     const diskGiB = wholeNumber(input.diskGiB, "Размер диска");
-    const dataDiskGiB = input.kind === "vm-disk" ? wholeNumber(input.dataDiskGiB, "Диск данных") : 0;
+    const dataDiskGiB = input.kind === "vm-disk" ? wholeNumber(input.dataDiskGiB ?? Number.NaN, "Диск данных") : 0;
 
     const catalog = await this.listCatalog();
     const image = catalog.images.find((item) => item.uuid === input.imageUuid);
@@ -827,7 +914,7 @@ export class ZStackClient {
   private asError(status: number, payload: unknown): ZStackError {
     const { message, code } = messageFrom(status, payload);
     const normalized = code === "ID.1001" ? 401 : status;
-    const text = code === "ID.1000" ? "Неверная учётная запись или пароль" : message;
+    const text = humanLoginMessage(code, message);
     return new ZStackError(text, normalized, code);
   }
 }

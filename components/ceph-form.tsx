@@ -60,7 +60,6 @@ export function CephForm() {
         Каталог
       </Link>
       <h1 className="page-title mt-2">Место в Ceph</h1>
-      <p className="mt-2 text-sm text-muted">Том создаётся в хранилище. Размер не больше остатка квоты Ceph.</p>
 
       {!catalog && !error ? <p className="mt-5 text-sm text-muted">Загрузка…</p> : null}
       {error ? (
@@ -84,7 +83,7 @@ export function CephForm() {
             />
           </label>
           <label className="grid gap-1.5 text-sm">
-            <span className="text-muted"> Хранилище ceph</span>
+            <span className="text-muted">Хранилище</span>
             <select className="field" required value={cephPoolUuid} onChange={(event) => setCephPoolUuid(event.target.value)}>
               {catalog.cephPools.map((item) => (
                 <option key={item.uuid} value={item.uuid}>
