@@ -14,6 +14,17 @@ export async function POST(request: Request, context: Context) {
   if (!body?.action) {
     return NextResponse.json({ error: "Неизвестное действие" }, { status: 400 });
   }
+  if (body.action === "detach-nic") {
+    if (typeof body.l3NetworkUuid !== "string") {
+      return NextResponse.json({ error: "Укажите сеть" }, { status: 400 });
+    }
+    try {
+      const service = await gate.client.detachNic(uuid, body.l3NetworkUuid);
+      return NextResponse.json({ ok: true, service });
+    } catch (error) {
+      return fail(error);
+    }
+  }
   if (body.action === "attach-nic") {
     if (typeof body.l3NetworkUuid !== "string") {
       return NextResponse.json({ error: "Укажите сеть" }, { status: 400 });

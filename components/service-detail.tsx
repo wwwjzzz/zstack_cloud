@@ -27,6 +27,7 @@ export function ServiceDetail({ uuid }: { uuid: string }) {
   const [resizeCephGiB, setResizeCephGiB] = useState(0);
   const [networks, setNetworks] = useState<Catalog["networks"]>([]);
   const [nicNetwork, setNicNetwork] = useState("");
+  const [detachNetwork, setDetachNetwork] = useState("");
 
   useEffect(() => {
     api<{ service: VmService }>(`/api/services/${uuid}`)
@@ -147,6 +148,29 @@ export function ServiceDetail({ uuid }: { uuid: string }) {
     }
   }
 
+  async function submitDetach(l3NetworkUuid: string) {
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      const data = await api<{ service: VmService }>(`/api/services/${uuid}/actions`, {
+        method: "POST",
+        body: JSON.stringify({ action: "detach-nic", l3NetworkUuid }),
+      });
+      if (data.service) setService(data.service);
+      else {
+        const refreshed = await api<{ service: VmService }>(`/api/services/${uuid}`);
+        setService(refreshed.service);
+      }
+      setDetachNetwork("");
+      setNotice("Сетевой адаптер удалён");
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status !== 401) setError(caught.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const rows = service ? detailRows(service) : [];
   const attached = new Set((service?.nics ?? []).map((nic) => nic.l3NetworkUuid));
   const freeNetworks = networks.filter((network) => !attached.has(network.uuid));
@@ -194,16 +218,60 @@ export function ServiceDetail({ uuid }: { uuid: string }) {
               </div>
             ))}
           </dl>
+          {service.kind === "vm" && (service.state === "Stopped" || service.state === "Running") ? (
+            <div className="mt-4 flex flex-wrap gap-2">
+              {service.state === "Stopped" ? (
+                <button type="button" className="btn-ghost" disabled={busy} onClick={() => void run("start")}>
+                  Запустить
+                </button>
+              ) : (
+                <button type="button" className="btn-ghost" disabled={busy} onClick={() => void run("stop")}>
+                  Остановить
+                </button>
+              )}
+            </div>
+          ) : null}
           {service.kind === "vm" ? (
             <section className="mt-4 border-t border-line pt-4">
               <h2 className="text-sm font-medium text-paper">Сетевые адаптеры</h2>
-              <ul className="mt-2 grid gap-1">
-                {(service.nics ?? []).map((nic) => (
-                  <li key={`${nic.l3NetworkUuid}-${nic.ip}`} className="text-sm text-paper">
-                    {nic.networkName || "Сеть"}
-                    <span className="text-muted"> · {nic.ip || "без адреса"}</span>
-                  </li>
-                ))}
+              <ul className="mt-2 grid gap-2">
+                {(service.nics ?? []).map((nic) => {
+                  const canDetach = nicReady && (service.nics?.length ?? 0) > 1;
+                  const confirmingNic = detachNetwork === nic.l3NetworkUuid;
+                  return (
+                    <li key={`${nic.l3NetworkUuid}-${nic.ip}`} className="flex flex-wrap items-center gap-2 text-sm">
+                      <span className="min-w-0 text-paper">
+                        {nic.networkName || "Сеть"}
+                        <span className="text-muted"> · {nic.ip || "без адреса"}</span>
+                      </span>
+                      {canDetach && confirmingNic ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn-danger"
+                            disabled={busy}
+                            onClick={() => void submitDetach(nic.l3NetworkUuid)}
+                          >
+                            Удалить адаптер
+                          </button>
+                          <button type="button" className="btn-ghost" disabled={busy} onClick={() => setDetachNetwork("")}>
+                            Отмена
+                          </button>
+                        </>
+                      ) : null}
+                      {canDetach && !confirmingNic ? (
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          disabled={busy}
+                          onClick={() => setDetachNetwork(nic.l3NetworkUuid)}
+                        >
+                          Удалить адаптер
+                        </button>
+                      ) : null}
+                    </li>
+                  );
+                })}
               </ul>
               {(service.nics ?? []).length === 0 ? <p className="mt-2 text-sm text-muted">Адаптеров нет.</p> : null}
               {nicReady && freeNetworks.length > 0 ? (
@@ -242,32 +310,6 @@ export function ServiceDetail({ uuid }: { uuid: string }) {
               ) : null}
             </section>
           ) : null}
-          <div className="mt-4 flex flex-wrap gap-2">
-            {service.kind === "vm" && service.state === "Stopped" ? (
-              <button type="button" className="btn-ghost" disabled={busy} onClick={() => void run("start")}>
-                Запустить
-              </button>
-            ) : null}
-            {service.kind === "vm" && service.state === "Running" ? (
-              <button type="button" className="btn-ghost" disabled={busy} onClick={() => void run("stop")}>
-                Остановить
-              </button>
-            ) : null}
-            {confirming ? (
-              <>
-                <button type="button" className="btn-danger" disabled={busy} onClick={() => void run("delete")}>
-                  Удалить
-                </button>
-                <button type="button" className="btn-ghost" disabled={busy} onClick={() => setConfirming(false)}>
-                  Отмена
-                </button>
-              </>
-            ) : (
-              <button type="button" className="btn-ghost" disabled={busy} onClick={() => setConfirming(true)}>
-                Удалить
-              </button>
-            )}
-          </div>
           {service && quota ? (
             <section className="mt-4 border-t border-line pt-4">
               <h2 className="text-sm font-medium text-paper">Увеличить ресурсы</h2>
@@ -360,6 +402,25 @@ export function ServiceDetail({ uuid }: { uuid: string }) {
               </button>
             </section>
           ) : null}
+          <section className="mt-4 border-t border-line pt-4">
+            <h2 className="text-sm font-medium text-paper">{service.kind === "vm" ? "Удаление сервера" : "Удаление"}</h2>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {confirming ? (
+                <>
+                  <button type="button" className="btn-danger" disabled={busy} onClick={() => void run("delete")}>
+                    {service.kind === "vm" ? "Удалить сервер" : "Удалить"}
+                  </button>
+                  <button type="button" className="btn-ghost" disabled={busy} onClick={() => setConfirming(false)}>
+                    Отмена
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="btn-ghost" disabled={busy} onClick={() => setConfirming(true)}>
+                  {service.kind === "vm" ? "Удалить сервер" : "Удалить"}
+                </button>
+              )}
+            </div>
+          </section>
         </article>
       ) : null}
     </AppFrame>

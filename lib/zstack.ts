@@ -65,7 +65,7 @@ type ErrorBody = {
   };
 };
 
-type VmNic = { ip?: string; l3NetworkUuid?: string };
+type VmNic = { uuid?: string; ip?: string; l3NetworkUuid?: string };
 type VmVolume = { size?: number; type?: string };
 
 type VmInventory = {
@@ -254,6 +254,7 @@ function mapVm(vm: VmInventory): VmService | null {
   const nics = (vm.vmNics ?? [])
     .filter((nic) => nic.l3NetworkUuid)
     .map((nic) => ({
+      uuid: nic.uuid,
       ip: nic.ip ?? "",
       l3NetworkUuid: nic.l3NetworkUuid as string,
     }));
@@ -807,6 +808,34 @@ export class ZStackClient {
     }
     await this.call("POST", `/vm-instances/${uuid}/l3-networks/${l3NetworkUuid}`, { params: {} });
     return this.getService(uuid);
+  }
+
+  async detachNic(uuid: string, l3NetworkUuid: string): Promise<VmService> {
+    assertUuid(uuid, "Сервер");
+    assertUuid(l3NetworkUuid, "Сеть");
+    const service = await this.getService(uuid);
+    if (service.kind !== "vm") {
+      throw new ZStackError("Сетевой адаптер есть только у виртуального сервера", 400);
+    }
+    if (service.state !== "Running" && service.state !== "Stopped") {
+      throw new ZStackError("Удалить адаптер можно у работающего или остановленного сервера", 400);
+    }
+    const nics = service.nics ?? [];
+    const nic = nics.find((item) => item.l3NetworkUuid === l3NetworkUuid);
+    if (!nic) throw new ZStackError("Сетевой адаптер не найден", 404);
+    if (nics.length <= 1) {
+      throw new ZStackError("Нельзя удалить последний сетевой адаптер", 400);
+    }
+    if (nic.uuid) {
+      await this.call("DELETE", `/vm-instances/nics/${nic.uuid}`);
+    } else {
+      await this.call("DELETE", `/vm-instances/${uuid}/l3-networks/${l3NetworkUuid}`);
+    }
+    const updated = await this.getService(uuid);
+    if (updated.uuid !== uuid || updated.kind !== "vm") {
+      throw new ZStackError("Облако не вернуло тот же сервер", 502);
+    }
+    return updated;
   }
 
   async resize(uuid: string, input: ServiceResize): Promise<VmService> {

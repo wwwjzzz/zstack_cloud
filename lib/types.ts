@@ -83,6 +83,7 @@ export type Catalog = {
 };
 
 export type VmNicInfo = {
+  uuid?: string;
   ip: string;
   l3NetworkUuid: string;
   networkName?: string | null;

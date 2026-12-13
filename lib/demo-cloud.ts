@@ -34,7 +34,7 @@ type DemoVm = {
   dataDiskSize: number;
   imageUuid: string;
   createDate: number;
-  vmNics: { ip: string; mac: string; l3NetworkUuid: string }[];
+  vmNics: { uuid?: string; ip: string; mac: string; l3NetworkUuid: string }[];
   allVolumes: { type: string; size: number }[];
   accountUuid?: string;
 };
@@ -296,7 +296,7 @@ function ensureTenants(cloud: DemoState) {
       createDate: Date.now() - 86_400_000,
       accountUuid: LAB_ACCOUNT_UUID,
       allVolumes: [{ type: "Root", size: 20 * GIB }],
-      vmNics: [{ ip: "10.1.0.10", mac: "fa:16:3e:00:01:10", l3NetworkUuid: "e".repeat(32) }],
+      vmNics: [{ uuid: "81".repeat(16), ip: "10.1.0.10", mac: "fa:16:3e:00:01:10", l3NetworkUuid: "e".repeat(32) }],
     });
   }
   if (!cloud.volumes.has("81000000000000000000000000000000")) {
@@ -328,7 +328,7 @@ function ensureTenants(cloud: DemoState) {
       createDate: Date.now() - 70_000_000,
       accountUuid: BILLING_ACCOUNT_UUID,
       allVolumes: [{ type: "Root", size: 60 * GIB }],
-      vmNics: [{ ip: "10.2.0.10", mac: "fa:16:3e:00:02:10", l3NetworkUuid: "e".repeat(32) }],
+      vmNics: [{ uuid: "71".repeat(16), ip: "10.2.0.10", mac: "fa:16:3e:00:02:10", l3NetworkUuid: "e".repeat(32) }],
     });
   }
   if (!cloud.namespaces.has("72000000000000000000000000000000")) {
@@ -614,6 +614,7 @@ export function handleDemo(
       ],
       vmNics: [
         {
+          uuid: randomBytes(16).toString("hex"),
           ip: `10.0.0.${cloud.nextIp++}`,
           mac: "fa:16:3e:00:00:10",
           l3NetworkUuid: params.l3NetworkUuids?.[0] ?? networks[0].uuid,
@@ -720,12 +721,47 @@ export function handleDemo(
     const prefix = network.uuid === networks[1]?.uuid ? "10.8.0" : "10.0.0";
     const hex = octet.toString(16).padStart(4, "0");
     vm.vmNics.push({
+      uuid: randomBytes(16).toString("hex"),
       ip: `${prefix}.${octet}`,
       mac: `fa:16:3e:00:${hex.slice(0, 2)}:${hex.slice(2)}`,
       l3NetworkUuid: network.uuid,
     });
     persistDemo(cloud);
     return { status: 200, payload: { inventory: vm.vmNics[vm.vmNics.length - 1] } };
+  }
+  if (nicMatch && method === "DELETE") {
+    const vm = state().vms.get(nicMatch[1]);
+    if (!vm || ownerOf(vm) !== accountUuid) {
+      return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
+    }
+    vm.vmNics = vm.vmNics ?? [];
+    if (vm.vmNics.length <= 1) {
+      return { status: 400, payload: { error: { code: "SYS.1001", description: "Нельзя удалить последний сетевой адаптер" } } };
+    }
+    const index = vm.vmNics.findIndex((nic) => nic.l3NetworkUuid === nicMatch[2]);
+    if (index < 0) {
+      return { status: 404, payload: { error: { code: "SYS.1001", description: "Сетевой адаптер не найден" } } };
+    }
+    vm.vmNics.splice(index, 1);
+    persistDemo(state());
+    return { status: 200, payload: { inventory: vm } };
+  }
+
+  const nicUuidMatch = pathname.match(/^\/vm-instances\/nics\/([0-9a-f]{32})$/);
+  if (nicUuidMatch && method === "DELETE") {
+    const cloud = state();
+    for (const vm of cloud.vms.values()) {
+      if (ownerOf(vm) !== accountUuid) continue;
+      const index = (vm.vmNics ?? []).findIndex((nic) => nic.uuid === nicUuidMatch[1]);
+      if (index < 0) continue;
+      if (vm.vmNics.length <= 1) {
+        return { status: 400, payload: { error: { code: "SYS.1001", description: "Нельзя удалить последний сетевой адаптер" } } };
+      }
+      vm.vmNics.splice(index, 1);
+      persistDemo(cloud);
+      return { status: 200, payload: { inventory: vm } };
+    }
+    return { status: 404, payload: { error: { code: "SYS.1001", description: "Сетевой адаптер не найден" } } };
   }
 
   const vmMatch = pathname.match(/^\/vm-instances\/([0-9a-f]{32})$/);

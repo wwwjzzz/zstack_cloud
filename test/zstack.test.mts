@@ -62,6 +62,18 @@ test("demo user signs in and creates a virtual machine without ZStack", async ()
   assert.equal(withNic.nics?.[1]?.networkName, "public-net");
   assert.match(withNic.ips[1] ?? "", /^10\.8\.0\./);
   assert.equal(withNic.cpuNum, 2);
+  await assert.rejects(() => client.detachNic(created.uuid, "0".repeat(32)), /не найден/);
+  const detached = await client.detachNic(created.uuid, publicNet.uuid);
+  assert.equal(detached.uuid, created.uuid);
+  assert.equal(detached.name, created.name);
+  assert.equal(detached.nics?.length, 1);
+  assert.equal(detached.nics?.[0]?.l3NetworkUuid, resources.l3NetworkUuid);
+  const kept = await client.getService(created.uuid);
+  assert.equal(kept.uuid, created.uuid);
+  assert.equal(kept.cpuNum, 2);
+  assert.equal(kept.nics?.length, 1);
+  assert.ok((await client.listServices()).some((service) => service.uuid === created.uuid));
+  await assert.rejects(() => client.detachNic(created.uuid, resources.l3NetworkUuid), /последний/);
   assert.equal(detail.memorySize, 4 * 1024 ** 3);
   assert.equal(detail.rootDiskSize, 40 * 1024 ** 3);
   assert.equal(detail.dataDiskSize, 0);
