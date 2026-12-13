@@ -1,3 +1,4 @@
+service_kind     = "vm"
 zstack_host      = "mn.example.internal"
 zstack_port      = 8080
 name             = "web-1"
@@ -9,3 +10,16 @@ memory_gib       = 4
 disk_gib         = 40
 data_disk_gib    = 0
 power_state      = "Running"
+
+# Ноль и пустые строки оставляют том, базу и namespace вне конфигурации.
+ceph_gib               = 0
+ceph_pool_uuid         = ""
+ceph_pool_name         = ""
+database_gib           = 0
+database_engine        = ""
+database_cluster_name  = ""
+database_pool_uuid     = ""
+namespace_name         = ""
+namespace_cluster_name = ""
+namespace_cpu          = 0
+namespace_memory_gib   = 0

@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { ADMIN_ACCOUNT_UUID, ADMIN_SESSION, DEMO_ACCOUNT_UUID, DEMO_SESSION } from "./demo-user.ts";
 
 const GIB = 1024 ** 3;
@@ -63,12 +65,23 @@ type DemoNamespace = {
   accountUuid?: string;
 };
 
+type QuotaLimits = { cpu: number; memory: number; disk: number; ceph: number };
+
 type DemoState = {
   vms: Map<string, DemoVm>;
   volumes: Map<string, DemoVolume>;
   namespaces: Map<string, DemoNamespace>;
+  quotas: Map<string, QuotaLimits>;
   nextIp: number;
   tenantsReady?: boolean;
+};
+
+type StoredDemo = {
+  nextIp?: number;
+  vms?: DemoVm[];
+  volumes?: DemoVolume[];
+  namespaces?: DemoNamespace[];
+  quotas?: Record<string, QuotaLimits>;
 };
 
 const images = [
@@ -148,17 +161,94 @@ const disks = [
   },
 ];
 
+function emptyState(): DemoState {
+  return { vms: new Map(), volumes: new Map(), namespaces: new Map(), quotas: new Map(), nextIp: 10 };
+}
+
+export function resetDemoStore() {
+  const globalStore = globalThis as typeof globalThis & { __zstackDemo?: DemoState };
+  delete globalStore.__zstackDemo;
+}
+
+function storeFile(): string | null {
+  const configured = process.env.ZSTACK_DEMO_FILE;
+  if (configured === "memory") return null;
+  if (configured) return configured;
+  if (process.env.NODE_TEST_CONTEXT) return null;
+  return path.join(process.cwd(), "data", "demo-cloud.json");
+}
+
+function loadStore(cloud: DemoState) {
+  const file = storeFile();
+  if (!file) return;
+  let stored: StoredDemo;
+  try {
+    stored = JSON.parse(readFileSync(file, "utf8")) as StoredDemo;
+  } catch {
+    return;
+  }
+  if (typeof stored.nextIp === "number" && stored.nextIp >= 10) cloud.nextIp = stored.nextIp;
+  for (const vm of stored.vms ?? []) {
+    if (vm?.uuid && ownerOf(vm) === DEMO_ACCOUNT_UUID) cloud.vms.set(vm.uuid, vm);
+  }
+  for (const volume of stored.volumes ?? []) {
+    if (volume?.uuid && ownerOf(volume) === DEMO_ACCOUNT_UUID) cloud.volumes.set(volume.uuid, volume);
+  }
+  for (const namespace of stored.namespaces ?? []) {
+    if (namespace?.uuid && ownerOf(namespace) === DEMO_ACCOUNT_UUID) cloud.namespaces.set(namespace.uuid, namespace);
+  }
+  const known = new Set(ACCOUNTS.map((account) => account.uuid));
+  for (const [uuid, limits] of Object.entries(stored.quotas ?? {})) {
+    if (!known.has(uuid) || !isQuotaLimits(limits)) continue;
+    cloud.quotas.set(uuid, limits);
+  }
+}
+
+function persistDemo(cloud: DemoState) {
+  const file = storeFile();
+  if (!file) return;
+  const snapshot: StoredDemo = {
+    nextIp: cloud.nextIp,
+    vms: [...cloud.vms.values()].filter((item) => ownerOf(item) === DEMO_ACCOUNT_UUID),
+    volumes: [...cloud.volumes.values()].filter((item) => ownerOf(item) === DEMO_ACCOUNT_UUID),
+    namespaces: [...cloud.namespaces.values()].filter((item) => ownerOf(item) === DEMO_ACCOUNT_UUID),
+    quotas: Object.fromEntries(cloud.quotas),
+  };
+  try {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify(snapshot));
+  } catch {
+    return;
+  }
+}
+
+function isQuotaLimits(value: unknown): value is QuotaLimits {
+  if (!value || typeof value !== "object") return false;
+  const record = value as QuotaLimits;
+  return [record.cpu, record.memory, record.disk, record.ceph].every(
+    (item) => typeof item === "number" && Number.isInteger(item) && (item === -1 || item >= 0),
+  );
+}
+
+function limitsFor(accountUuid: string): QuotaLimits {
+  const base = ACCOUNTS.find((item) => item.uuid === accountUuid) ?? ACCOUNTS[0];
+  return state().quotas.get(accountUuid) ?? { cpu: base.cpu, memory: base.memory, disk: base.disk, ceph: base.ceph };
+}
+
+function overLimit(used: number, add: number, limit: number): boolean {
+  if (limit < 0) return false;
+  return used + add > limit;
+}
+
 function state(): DemoState {
   const globalStore = globalThis as typeof globalThis & { __zstackDemo?: DemoState };
   if (!globalStore.__zstackDemo) {
-    globalStore.__zstackDemo = { vms: new Map(), volumes: new Map(), namespaces: new Map(), nextIp: 10 };
+    globalStore.__zstackDemo = emptyState();
+    loadStore(globalStore.__zstackDemo);
   }
-  if (!globalStore.__zstackDemo.volumes) {
-    globalStore.__zstackDemo.volumes = new Map();
-  }
-  if (!globalStore.__zstackDemo.namespaces) {
-    globalStore.__zstackDemo.namespaces = new Map();
-  }
+  if (!globalStore.__zstackDemo.volumes) globalStore.__zstackDemo.volumes = new Map();
+  if (!globalStore.__zstackDemo.namespaces) globalStore.__zstackDemo.namespaces = new Map();
+  if (!globalStore.__zstackDemo.quotas) globalStore.__zstackDemo.quotas = new Map();
   ensureTenants(globalStore.__zstackDemo);
   return globalStore.__zstackDemo;
 }
@@ -287,12 +377,48 @@ export function handleDemo(
       status: 200,
       payload: {
         capacity: { cpu: CLOUD_CPU, memory: CLOUD_MEMORY, disk: CLOUD_DISK, ceph: CLOUD_CEPH },
-        accounts: ACCOUNTS,
+        accounts: ACCOUNTS.map((account) => {
+          const limits = limitsFor(account.uuid);
+          return { ...account, cpu: limits.cpu, memory: limits.memory, disk: limits.disk, ceph: limits.ceph };
+        }),
         vms: [...cloud.vms.values()],
         volumes: [...cloud.volumes.values()],
         namespaces: [...cloud.namespaces.values()],
       },
     };
+  }
+
+  const quotaUpdate = pathname.match(/^\/accounts\/quota\/([0-9a-f]{32})\/actions$/);
+  if (method === "PUT" && quotaUpdate) {
+    if (sessionUuid !== ADMIN_SESSION) {
+      return { status: 403, payload: { error: { code: "SYS.1002", description: "Недостаточно прав" } } };
+    }
+    const accountUuidToUpdate = quotaUpdate[1];
+    if (!ACCOUNTS.some((account) => account.uuid === accountUuidToUpdate)) {
+      return { status: 404, payload: { error: { code: "SYS.1001", description: "Учётка не найдена" } } };
+    }
+    const update = record.updateQuota as { name?: string; value?: number } | undefined;
+    const name = update?.name;
+    const value = update?.value;
+    const fields: Record<string, keyof QuotaLimits> = {
+      "vm.cpuNum": "cpu",
+      "vm.memorySize": "memory",
+      "volume.capacity": "disk",
+      "ceph.capacity": "ceph",
+    };
+    const field = name ? fields[name] : undefined;
+    if (!field || typeof value !== "number" || !Number.isInteger(value) || (value !== -1 && value < 1)) {
+      return { status: 400, payload: { error: { code: "SYS.1001", description: "Укажите лимит целым числом или снимите его" } } };
+    }
+    const used = usedResources(accountUuidToUpdate);
+    const occupied = { cpu: used.cpu, memory: used.memory, disk: used.disk, ceph: used.ceph }[field];
+    if (value !== -1 && value < occupied) {
+      return { status: 400, payload: { error: { code: "QUOTA", description: "Новый лимит меньше уже занятого" } } };
+    }
+    const cloud = state();
+    cloud.quotas.set(accountUuidToUpdate, { ...limitsFor(accountUuidToUpdate), [field]: value });
+    persistDemo(cloud);
+    return { status: 200, payload: { inventory: { name, value } } };
   }
 
   if (sessionUuid === ADMIN_SESSION) {
@@ -349,12 +475,12 @@ export function handleDemo(
     }
     const cpuNum = params.cpuNum ?? 1;
     const memorySize = params.memorySize ?? 1024 ** 3;
-    const limits = ACCOUNTS.find((item) => item.uuid === accountUuid) ?? ACCOUNTS[0];
+    const limits = limitsFor(accountUuid);
     const used = usedResources(accountUuid);
-    if (used.cpu + cpuNum > limits.cpu) {
+    if (overLimit(used.cpu, cpuNum, limits.cpu)) {
       return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота CPU" } } };
     }
-    if (used.memory + memorySize > limits.memory) {
+    if (overLimit(used.memory, memorySize, limits.memory)) {
       return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота памяти" } } };
     }
     const namespace: DemoNamespace = {
@@ -369,7 +495,9 @@ export function handleDemo(
       createDate: Date.now(),
       accountUuid,
     };
-    state().namespaces.set(namespace.uuid, namespace);
+    const cloud = state();
+    cloud.namespaces.set(namespace.uuid, namespace);
+    persistDemo(cloud);
     return { status: 200, payload: { inventory: namespace } };
   }
   if (method === "GET" && pathname === "/volumes") {
@@ -386,9 +514,9 @@ export function handleDemo(
       primaryStorageUuid?: string;
     };
     const size = params.diskSize ?? 0;
-    const limits = ACCOUNTS.find((item) => item.uuid === accountUuid) ?? ACCOUNTS[0];
+    const limits = limitsFor(accountUuid);
     const used = usedResources(accountUuid);
-    if (used.ceph + size > limits.ceph) {
+    if (overLimit(used.ceph, size, limits.ceph)) {
       return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота Ceph" } } };
     }
     const volume: DemoVolume = {
@@ -403,7 +531,9 @@ export function handleDemo(
       createDate: Date.now(),
       accountUuid,
     };
-    state().volumes.set(volume.uuid, volume);
+    const cloud = state();
+    cloud.volumes.set(volume.uuid, volume);
+    persistDemo(cloud);
     return { status: 200, payload: { inventory: volume } };
   }
   const quotaMatch = pathname.match(/^\/accounts\/quota\/([0-9a-f]{32})\/usages$/);
@@ -411,7 +541,7 @@ export function handleDemo(
     if (quotaMatch[1] !== accountUuid) {
       return { status: 403, payload: { error: { code: "SYS.1002", description: "Недостаточно прав" } } };
     }
-    const limits = ACCOUNTS.find((item) => item.uuid === accountUuid) ?? ACCOUNTS[0];
+    const limits = limitsFor(accountUuid);
     const used = usedResources(accountUuid);
     return {
       status: 200,
@@ -447,15 +577,15 @@ export function handleDemo(
     const memorySize = params.memorySize ?? 1024 ** 3;
     const rootDiskSize = params.rootDiskSize ?? 10 * 1024 ** 3;
     const dataDiskSize = params.dataDiskSizes?.[0] ?? 0;
-    const limits = ACCOUNTS.find((item) => item.uuid === accountUuid) ?? ACCOUNTS[0];
+    const limits = limitsFor(accountUuid);
     const used = usedResources(accountUuid);
-    if (used.cpu + cpuNum > limits.cpu) {
+    if (overLimit(used.cpu, cpuNum, limits.cpu)) {
       return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота CPU" } } };
     }
-    if (used.memory + memorySize > limits.memory) {
+    if (overLimit(used.memory, memorySize, limits.memory)) {
       return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота памяти" } } };
     }
-    if (used.disk + rootDiskSize + dataDiskSize > limits.disk) {
+    if (overLimit(used.disk, rootDiskSize + dataDiskSize, limits.disk)) {
       return { status: 400, payload: { error: { code: "QUOTA", description: "Превышена квота диска" } } };
     }
     const cloud = state();
@@ -485,6 +615,7 @@ export function handleDemo(
       accountUuid,
     };
     cloud.vms.set(vm.uuid, vm);
+    persistDemo(cloud);
     return { status: 200, payload: { inventory: vm } };
   }
 
@@ -496,6 +627,7 @@ export function handleDemo(
     }
     if ("startVmInstance" in record) vm.state = "Running";
     if ("stopVmInstance" in record) vm.state = "Stopped";
+    persistDemo(state());
     return { status: 200, payload: { inventory: vm } };
   }
 
@@ -512,7 +644,9 @@ export function handleDemo(
     if (!vm || ownerOf(vm) !== accountUuid) {
       return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
     }
-    state().vms.delete(vmMatch[1]);
+    const cloud = state();
+    cloud.vms.delete(vmMatch[1]);
+    persistDemo(cloud);
     return { status: 200, payload: {} };
   }
 
@@ -529,7 +663,9 @@ export function handleDemo(
     if (!volume || ownerOf(volume) !== accountUuid) {
       return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
     }
-    state().volumes.delete(volumeMatch[1]);
+    const cloud = state();
+    cloud.volumes.delete(volumeMatch[1]);
+    persistDemo(cloud);
     return { status: 200, payload: {} };
   }
 
@@ -546,7 +682,9 @@ export function handleDemo(
     if (!namespace || ownerOf(namespace) !== accountUuid) {
       return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
     }
-    state().namespaces.delete(namespaceMatch[1]);
+    const cloud = state();
+    cloud.namespaces.delete(namespaceMatch[1]);
+    persistDemo(cloud);
     return { status: 200, payload: {} };
   }
 

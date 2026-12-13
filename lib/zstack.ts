@@ -15,6 +15,7 @@ import {
 } from "./demo-user.ts";
 import { GIB, quotaFromUsages } from "./quota.ts";
 import type {
+  AccountQuotaInput,
   AdminDirectory,
   Catalog,
   DbEngine,
@@ -63,8 +64,8 @@ type ErrorBody = {
   };
 };
 
-type VmNic = { ip?: string };
-type VmVolume = { size?: number };
+type VmNic = { ip?: string; l3NetworkUuid?: string };
+type VmVolume = { size?: number; type?: string };
 
 type VmInventory = {
   uuid?: string;
@@ -252,6 +253,8 @@ function mapVm(vm: VmInventory): VmService | null {
   const ips = (vm.vmNics ?? [])
     .map((nic) => nic.ip)
     .filter((ip): ip is string => Boolean(ip));
+  const volumes = vm.allVolumes ?? [];
+  const typed = (type: string) => volumes.filter((volume) => volume.type === type).reduce((sum, volume) => sum + (volume.size ?? 0), 0);
   return {
     uuid: vm.uuid,
     name: vm.name,
@@ -261,9 +264,12 @@ function mapVm(vm: VmInventory): VmService | null {
     cpuNum: vm.cpuNum ?? 0,
     memorySize: vm.memorySize ?? 0,
     ips,
-    diskSize: (vm.allVolumes ?? []).reduce((sum, volume) => sum + (volume.size ?? 0), 0),
+    diskSize: volumes.reduce((sum, volume) => sum + (volume.size ?? 0), 0),
+    rootDiskSize: typed("Root"),
+    dataDiskSize: typed("Data"),
     createdAt: vm.createDate ?? null,
     imageUuid: vm.imageUuid ?? null,
+    l3NetworkUuid: vm.vmNics?.[0]?.l3NetworkUuid ?? null,
   };
 }
 
@@ -543,6 +549,58 @@ export class ZStackClient {
     };
   }
 
+  async getService(uuid: string): Promise<VmService> {
+    assertUuid(uuid, "Услуга");
+    const vm = await this.getVm(uuid);
+    if (vm) return this.decorateVm(vm);
+    const volume = await this.getVolume(uuid);
+    const mapped = volume ? mapPortalVolume(volume) : null;
+    if (mapped) return mapped;
+    const namespace = await this.getNamespace(uuid);
+    if (namespace) return namespace;
+    throw new ZStackError("Услуга не найдена", 404);
+  }
+
+  async updateAccountQuota(accountUuid: string, input: AccountQuotaInput): Promise<void> {
+    assertUuid(accountUuid, "Учётка");
+    const directory = await this.adminDirectory();
+    const account = directory.accounts.find((item) => item.accountUuid === accountUuid);
+    if (!account) throw new ZStackError("Учётка не найдена", 404);
+    const specs: { name: string; value: number; next: number | null; used: number; label: string; unit: string }[] = [
+      { name: "vm.cpuNum", value: input.cpu ?? -1, next: input.cpu, used: account.quota.cpu.used, label: "CPU", unit: "vCPU" },
+      {
+        name: "vm.memorySize",
+        value: input.memoryGiB === null ? -1 : input.memoryGiB * GIB,
+        next: input.memoryGiB,
+        used: account.quota.memoryGiB.used,
+        label: "памяти",
+        unit: "ГиБ",
+      },
+      {
+        name: "volume.capacity",
+        value: input.diskGiB === null ? -1 : input.diskGiB * GIB,
+        next: input.diskGiB,
+        used: account.quota.diskGiB.used,
+        label: "диска",
+        unit: "ГиБ",
+      },
+      {
+        name: "ceph.capacity",
+        value: input.cephGiB === null ? -1 : input.cephGiB * GIB,
+        next: input.cephGiB,
+        used: account.quota.cephGiB.used,
+        label: "Ceph",
+        unit: "ГиБ",
+      },
+    ];
+    for (const spec of specs) assertNewLimit(spec.next, spec.used, spec.label, spec.unit);
+    for (const spec of specs) {
+      await this.call("PUT", `/accounts/quota/${accountUuid}/actions`, {
+        updateQuota: { name: spec.name, value: spec.value },
+      });
+    }
+  }
+
   async listServices(): Promise<VmService[]> {
     const vms = await this.query<VmInventory>("/vm-instances", ["type=UserVm", "state!=Destroyed"], {
       limit: "100",
@@ -750,6 +808,17 @@ export class ZStackClient {
     throw new ZStackError("Услуга не найдена", 404);
   }
 
+  private async decorateVm(service: VmService): Promise<VmService> {
+    const catalog = await this.listCatalog();
+    const image = service.imageUuid ? catalog.images.find((item) => item.uuid === service.imageUuid) : undefined;
+    const network = service.l3NetworkUuid ? catalog.networks.find((item) => item.uuid === service.l3NetworkUuid) : undefined;
+    return {
+      ...service,
+      imageName: image?.name ?? null,
+      networkName: network?.name ?? null,
+    };
+  }
+
   private async getNamespace(uuid: string): Promise<VmService | null> {
     const { response, payload } = await this.raw("GET", `/kubernetes-namespaces/${uuid}`);
     if (response.status === 404) return null;
@@ -916,6 +985,16 @@ export class ZStackClient {
     const normalized = code === "ID.1001" ? 401 : status;
     const text = humanLoginMessage(code, message);
     return new ZStackError(text, normalized, code);
+  }
+}
+
+function assertNewLimit(next: number | null, used: number, label: string, unit: string) {
+  if (next === null) return;
+  if (!Number.isInteger(next) || next < 1) {
+    throw new ZStackError(`Квота ${label}: укажите целое число от 1 или оставьте без лимита`, 400);
+  }
+  if (next < used) {
+    throw new ZStackError(`Квота ${label}: уже занято ${used} ${unit}, новый лимит не может быть меньше`, 400);
   }
 }
 

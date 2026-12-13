@@ -15,6 +15,21 @@ const STATES: Record<string, string> = {
   VolumeMigrating: "Перенос диска",
 };
 
+export type ServiceKindFilter = "all" | "vm" | "database" | "ceph" | "namespace";
+export type ServiceStateFilter = "all" | "running" | "stopped" | "active";
+
+export function matchesServiceFilter(
+  service: { kind: string; state: string },
+  kind: ServiceKindFilter,
+  state: ServiceStateFilter,
+): boolean {
+  if (kind !== "all" && service.kind !== kind) return false;
+  if (state === "running") return service.state === "Running";
+  if (state === "stopped") return service.state === "Stopped";
+  if (state === "active") return service.state === "Active";
+  return true;
+}
+
 export function stateLabel(state: string): string {
   return STATES[state] ?? state;
 }

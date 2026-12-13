@@ -77,10 +77,10 @@ export function Overview() {
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-ink text-paper">
                   <ServiceIcon name={service.kind} />
                 </span>
-                <div className="min-w-0 flex-1">
+                <Link href={`/services/${service.uuid}`} className="min-w-0 flex-1 hover:underline">
                   <p className="truncate text-sm text-paper">{service.name}</p>
                   <p className="mt-0.5 truncate font-mono text-xs text-muted">{serviceSummary(service)}</p>
-                </div>
+                </Link>
                 <span
                   className={`shrink-0 text-sm ${service.state === "Running" || service.state === "Active" ? "text-sage" : "text-muted"}`}
                 >

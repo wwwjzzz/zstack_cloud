@@ -94,9 +94,21 @@ export type VmService = {
   diskSize: number;
   createdAt: string | number | null;
   imageUuid: string | null;
+  imageName?: string | null;
+  networkName?: string | null;
+  l3NetworkUuid?: string | null;
+  rootDiskSize?: number;
+  dataDiskSize?: number;
   engine?: DbEngine;
   clusterName?: string;
   poolName?: string;
+};
+
+export type AccountQuotaInput = {
+  cpu: number | null;
+  memoryGiB: number | null;
+  diskGiB: number | null;
+  cephGiB: number | null;
 };
 
 export type ServiceKind = "vm" | "vm-disk";

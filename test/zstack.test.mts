@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { startMock } from "../scripts/mock-zstack.mjs";
+import { matchesServiceFilter } from "../lib/format.ts";
 import { ZStackClient, ZStackError, normalizeEndpoint, sha512Password } from "../lib/zstack.ts";
 import { DEMO_DOMAIN, DEMO_ENDPOINT } from "../lib/demo-user.ts";
 import { openSession, sealSession } from "../lib/session-crypto.ts";
@@ -47,6 +49,13 @@ test("demo user signs in and creates a virtual machine without ZStack", async ()
   assert.equal(created.cpuNum, 2);
   assert.equal(created.memorySize, 4 * 1024 ** 3);
   assert.match(created.ips[0] ?? "", /^10\.0\.0\./);
+  const detail = await client.getService(created.uuid);
+  assert.equal(detail.imageName, catalog.images[0].name);
+  assert.equal(detail.networkName, catalog.networks[0].name);
+  assert.equal(detail.cpuNum, 2);
+  assert.equal(detail.memorySize, 4 * 1024 ** 3);
+  assert.equal(detail.rootDiskSize, 40 * 1024 ** 3);
+  assert.equal(detail.dataDiskSize, 0);
   await client.remove(created.uuid);
 
   assert.deepEqual(
@@ -74,6 +83,10 @@ test("demo user signs in and creates a virtual machine without ZStack", async ()
   assert.equal(database.engine, "clickhouse");
   assert.equal(database.clusterName, "clickhouse-main");
   assert.equal(database.diskSize, 20 * 1024 ** 3);
+  const databaseDetail = await client.getService(database.uuid);
+  assert.equal(databaseDetail.kind, "database");
+  assert.equal(databaseDetail.clusterName, "clickhouse-main");
+  assert.equal(databaseDetail.engine, "clickhouse");
   const after = await client.listCatalog();
   assert.equal(after.quota.diskGiB.used, 0);
   assert.equal(after.quota.diskGiB.remaining, 200);
@@ -162,6 +175,48 @@ test("demo user signs in and creates a virtual machine without ZStack", async ()
   const demoAccount = directory.accounts.find((account) => account.accountName === "demo");
   assert.equal(demoAccount?.quota.cpu.used, 0);
   assert.equal(directory.capacity.cpu.used, 8);
+
+  const labUuid = lab?.accountUuid ?? "";
+  await assert.rejects(
+    () => adminClient.updateAccountQuota(labUuid, { cpu: 1, memoryGiB: 8, diskGiB: 80, cephGiB: 40 }),
+    /Квота CPU/,
+  );
+  await adminClient.updateAccountQuota(labUuid, { cpu: 6, memoryGiB: 8, diskGiB: 80, cephGiB: 40 });
+  const raised = await adminClient.adminDirectory();
+  assert.equal(raised.accounts.find((account) => account.accountName === "lab")?.quota.cpu.limit, 6);
+  assert.equal(raised.accounts.find((account) => account.accountName === "lab")?.quota.cpu.used, 2);
+  await adminClient.updateAccountQuota(labUuid, { cpu: null, memoryGiB: 8, diskGiB: 80, cephGiB: 40 });
+  const open = await adminClient.adminDirectory();
+  assert.equal(open.accounts.find((account) => account.accountName === "lab")?.quota.cpu.limit, null);
+  await adminClient.updateAccountQuota(labUuid, { cpu: 4, memoryGiB: 8, diskGiB: 80, cephGiB: 40 });
+  await assert.rejects(
+    () => client.updateAccountQuota(labUuid, { cpu: 6, memoryGiB: 8, diskGiB: 80, cephGiB: 40 }),
+    /Недостаточно прав/,
+  );
+});
+
+test("service filters keep kind and state apart", () => {
+  const server = { kind: "vm", state: "Running" };
+  const stopped = { kind: "vm", state: "Stopped" };
+  const namespace = { kind: "namespace", state: "Active" };
+  assert.equal(matchesServiceFilter(server, "all", "all"), true);
+  assert.equal(matchesServiceFilter(server, "vm", "running"), true);
+  assert.equal(matchesServiceFilter(stopped, "vm", "running"), false);
+  assert.equal(matchesServiceFilter(stopped, "ceph", "stopped"), false);
+  assert.equal(matchesServiceFilter(namespace, "namespace", "active"), true);
+  assert.equal(matchesServiceFilter(namespace, "namespace", "running"), false);
+});
+
+test("terraform module describes volume and namespace services", () => {
+  const volume = readFileSync(new URL("../backend/terraform/volume.tf", import.meta.url), "utf8");
+  const namespace = readFileSync(new URL("../backend/terraform/namespace.tf", import.meta.url), "utf8");
+  const instance = readFileSync(new URL("../backend/terraform/main.tf", import.meta.url), "utf8");
+  assert.match(volume, /resource "zstack_volume" "ceph"/);
+  assert.match(volume, /resource "zstack_volume" "database"/);
+  assert.match(volume, /disk_size\s+=\s+var\.ceph_gib \* 1024 \* 1024 \* 1024/);
+  assert.match(volume, /portal-db/);
+  assert.match(namespace, /resource "terraform_data" "namespace"/);
+  assert.match(instance, /contains\(\["vm", "vm-disk"\], var\.service_kind\)/);
 });
 
 test("endpoint accepts a management node origin and rejects other schemes", () => {

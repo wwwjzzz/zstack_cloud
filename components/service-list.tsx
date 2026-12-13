@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AppFrame } from "@/components/app-frame";
 import { ServiceIcon } from "@/components/service-icon";
 import { ApiError, api } from "@/lib/client-api";
-import { formatDate, serviceSummary, stateLabel } from "@/lib/format";
+import { formatDate, matchesServiceFilter, serviceSummary, stateLabel, type ServiceKindFilter, type ServiceStateFilter } from "@/lib/format";
 import type { VmService } from "@/lib/types";
 
 export function ServiceList() {
@@ -14,6 +14,8 @@ export function ServiceList() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
   const [confirmUuid, setConfirmUuid] = useState("");
+  const [kind, setKind] = useState<ServiceKindFilter>("all");
+  const [stateFilter, setStateFilter] = useState<ServiceStateFilter>("all");
 
   const load = useCallback(() => {
     setError("");
@@ -75,6 +77,12 @@ export function ServiceList() {
           {notice}
         </p>
       ) : null}
+      <FilterBar
+        kind={kind}
+        state={stateFilter}
+        onKind={setKind}
+        onState={setStateFilter}
+      />
       {!services ? <p className="mt-5 text-sm text-muted">Загрузка…</p> : null}
       {services && services.length === 0 ? (
         <p className="mt-5 text-sm text-muted">
@@ -84,9 +92,12 @@ export function ServiceList() {
           </Link>
         </p>
       ) : null}
+      {services && services.length > 0 && services.filter((service) => matchesServiceFilter(service, kind, stateFilter)).length === 0 ? (
+        <p className="mt-5 text-sm text-muted">Нет услуг с таким фильтром.</p>
+      ) : null}
       {services && services.length > 0 ? (
         <ul className="mt-5 grid gap-3">
-          {services.map((service) => {
+          {services.filter((service) => matchesServiceFilter(service, kind, stateFilter)).map((service) => {
             const locked = busy === service.uuid;
             const confirming = confirmUuid === service.uuid;
             return (
@@ -95,7 +106,9 @@ export function ServiceList() {
                   <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-ink text-paper">
                     <ServiceIcon name={service.kind} />
                   </span>
-                  <h2 className="min-w-0 flex-1 truncate text-sm text-paper">{service.name}</h2>
+                  <Link href={`/services/${service.uuid}`} className="min-w-0 flex-1 truncate text-sm text-paper hover:underline">
+                    {service.name}
+                  </Link>
                   <span
                     className={`shrink-0 text-sm ${service.state === "Running" || service.state === "Active" ? "text-sage" : "text-muted"}`}
                   >
@@ -138,5 +151,72 @@ export function ServiceList() {
         </ul>
       ) : null}
     </AppFrame>
+  );
+}
+
+const KIND_FILTERS: { id: ServiceKindFilter; label: string }[] = [
+  { id: "all", label: "Все" },
+  { id: "vm", label: "Сервер" },
+  { id: "database", label: "База" },
+  { id: "ceph", label: "Ceph" },
+  { id: "namespace", label: "Namespace" },
+];
+
+const STATE_FILTERS: { id: ServiceStateFilter; label: string }[] = [
+  { id: "all", label: "Любое" },
+  { id: "running", label: "Работает" },
+  { id: "stopped", label: "Остановлена" },
+  { id: "active", label: "Активен" },
+];
+
+function FilterBar({
+  kind,
+  state,
+  onKind,
+  onState,
+}: {
+  kind: ServiceKindFilter;
+  state: ServiceStateFilter;
+  onKind: (value: ServiceKindFilter) => void;
+  onState: (value: ServiceStateFilter) => void;
+}) {
+  return (
+    <div className="mt-4 grid gap-2">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Тип услуги">
+        {KIND_FILTERS.map((item) => (
+          <FilterButton key={item.id} pressed={kind === item.id} onClick={() => onKind(item.id)}>
+            {item.label}
+          </FilterButton>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Состояние">
+        {STATE_FILTERS.map((item) => (
+          <FilterButton key={item.id} pressed={state === item.id} onClick={() => onState(item.id)}>
+            {item.label}
+          </FilterButton>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function FilterButton({
+  pressed,
+  onClick,
+  children,
+}: {
+  pressed: boolean;
+  onClick: () => void;
+  children: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={`rounded-lg px-3 py-1.5 text-sm ${pressed ? "bg-paper text-white" : "border border-line bg-panel text-muted"}`}
+    >
+      {children}
+    </button>
   );
 }

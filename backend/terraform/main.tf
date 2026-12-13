@@ -5,6 +5,7 @@ locals {
 }
 
 resource "zstack_instance" "service" {
+  count       = contains(["vm", "vm-disk"], var.service_kind) ? 1 : 0
   name        = var.name
   description = var.description
   image_uuid  = var.image_uuid
@@ -34,7 +35,8 @@ resource "zstack_instance" "service" {
 # Управляет только питанием. Удаление этого ресурса машину не удаляет и не останавливает.
 # Удаление услуги — это удаление zstack_instance.service.
 resource "zstack_instance_state" "service" {
-  vm_instance_uuid = zstack_instance.service.uuid
+  count            = contains(["vm", "vm-disk"], var.service_kind) ? 1 : 0
+  vm_instance_uuid = zstack_instance.service[0].uuid
   state            = var.power_state
   stop_type        = "grace"
 }
