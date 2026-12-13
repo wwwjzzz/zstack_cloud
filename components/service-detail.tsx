@@ -8,7 +8,7 @@ import { ServiceIcon } from "@/components/service-icon";
 import { ApiError, api } from "@/lib/client-api";
 import { engineLabel, formatBytes, formatDate, serviceKindLabel, stateLabel } from "@/lib/format";
 import { quotaHint } from "@/lib/quota";
-import type { ResourceQuota, VmService } from "@/lib/types";
+import type { Catalog, ResourceQuota, VmService } from "@/lib/types";
 
 const GIB = 1024 ** 3;
 
@@ -25,6 +25,8 @@ export function ServiceDetail({ uuid }: { uuid: string }) {
   const [resizeDiskGiB, setResizeDiskGiB] = useState(0);
   const [resizeDataDiskGiB, setResizeDataDiskGiB] = useState(0);
   const [resizeCephGiB, setResizeCephGiB] = useState(0);
+  const [networks, setNetworks] = useState<Catalog["networks"]>([]);
+  const [nicNetwork, setNicNetwork] = useState("");
 
   useEffect(() => {
     api<{ service: VmService }>(`/api/services/${uuid}`)
@@ -38,6 +40,9 @@ export function ServiceDetail({ uuid }: { uuid: string }) {
     api<{ quota: ResourceQuota }>("/api/quota")
       .then((data) => setQuota(data.quota))
       .catch(() => setQuota(null));
+    api<Catalog>("/api/catalog")
+      .then((data) => setNetworks(data.networks))
+      .catch(() => setNetworks([]));
   }, [uuid]);
 
   function syncResizeFields(current: VmService) {
@@ -118,7 +123,37 @@ export function ServiceDetail({ uuid }: { uuid: string }) {
     }
   }
 
+  async function submitNic(l3NetworkUuid: string) {
+    if (!l3NetworkUuid) return;
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      const data = await api<{ service: VmService }>(`/api/services/${uuid}/actions`, {
+        method: "POST",
+        body: JSON.stringify({ action: "attach-nic", l3NetworkUuid }),
+      });
+      if (data.service) setService(data.service);
+      else {
+        const refreshed = await api<{ service: VmService }>(`/api/services/${uuid}`);
+        setService(refreshed.service);
+      }
+      setNicNetwork("");
+      setNotice("Сетевой адаптер добавлен");
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status !== 401) setError(caught.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const rows = service ? detailRows(service) : [];
+  const attached = new Set((service?.nics ?? []).map((nic) => nic.l3NetworkUuid));
+  const freeNetworks = networks.filter((network) => !attached.has(network.uuid));
+  const selectedNetwork = freeNetworks.some((network) => network.uuid === nicNetwork)
+    ? nicNetwork
+    : (freeNetworks[0]?.uuid ?? "");
+  const nicReady = service?.kind === "vm" && (service.state === "Running" || service.state === "Stopped");
   const resizeReady = service && quota ? canSubmitResize(service, quota, resizeCpu, resizeMemoryGiB, resizeDiskGiB, resizeDataDiskGiB, resizeCephGiB) : false;
 
   return (
@@ -159,6 +194,54 @@ export function ServiceDetail({ uuid }: { uuid: string }) {
               </div>
             ))}
           </dl>
+          {service.kind === "vm" ? (
+            <section className="mt-4 border-t border-line pt-4">
+              <h2 className="text-sm font-medium text-paper">Сетевые адаптеры</h2>
+              <ul className="mt-2 grid gap-1">
+                {(service.nics ?? []).map((nic) => (
+                  <li key={`${nic.l3NetworkUuid}-${nic.ip}`} className="text-sm text-paper">
+                    {nic.networkName || "Сеть"}
+                    <span className="text-muted"> · {nic.ip || "без адреса"}</span>
+                  </li>
+                ))}
+              </ul>
+              {(service.nics ?? []).length === 0 ? <p className="mt-2 text-sm text-muted">Адаптеров нет.</p> : null}
+              {nicReady && freeNetworks.length > 0 ? (
+                <form
+                  className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void submitNic(selectedNetwork);
+                  }}
+                >
+                  <label className="grid gap-1 text-sm">
+                    <span className="text-muted">Новая сеть</span>
+                    <select
+                      className="field"
+                      value={selectedNetwork}
+                      aria-label="Сеть для нового адаптера"
+                      onChange={(event) => setNicNetwork(event.target.value)}
+                    >
+                      {freeNetworks.map((network) => (
+                        <option key={network.uuid} value={network.uuid}>
+                          {network.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button type="submit" className="btn-primary" disabled={busy || !selectedNetwork}>
+                    {busy ? "Сохраняем…" : "Добавить адаптер"}
+                  </button>
+                </form>
+              ) : null}
+              {nicReady && freeNetworks.length === 0 ? (
+                <p className="mt-2 text-sm text-muted">Других доступных сетей нет.</p>
+              ) : null}
+              {!nicReady ? (
+                <p className="mt-2 text-sm text-muted">Добавить адаптер можно у работающего или остановленного сервера.</p>
+              ) : null}
+            </section>
+          ) : null}
           <div className="mt-4 flex flex-wrap gap-2">
             {service.kind === "vm" && service.state === "Stopped" ? (
               <button type="button" className="btn-ghost" disabled={busy} onClick={() => void run("start")}>
@@ -367,9 +450,7 @@ function detailRows(service: VmService): { label: string; value: string }[] {
   if (service.description) rows.push({ label: "Описание", value: service.description });
   if (service.kind === "vm") {
     rows.push(
-      { label: "Адрес", value: service.ips[0] ?? "без адреса" },
       { label: "Образ", value: service.imageName || "—" },
-      { label: "Сеть", value: service.networkName || "—" },
       { label: "CPU", value: `${service.cpuNum} vCPU` },
       { label: "Память", value: formatBytes(service.memorySize) },
       { label: "Корневой диск", value: formatBytes(service.rootDiskSize ?? 0) },

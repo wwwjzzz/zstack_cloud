@@ -2,13 +2,14 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { AppFrame } from "@/components/app-frame";
+import { ServiceIcon } from "@/components/service-icon";
+import { StateMark } from "@/components/state-mark";
 import { ApiError, api } from "@/lib/client-api";
 import {
   formatDate,
   matchesAdminInventory,
   serviceKindLabel,
   serviceSummary,
-  stateLabel,
   type ServiceKindFilter,
 } from "@/lib/format";
 import type { AdminDirectory, VmService } from "@/lib/types";
@@ -139,11 +140,20 @@ export function AdminServices() {
 function ServiceRow({ service }: { service: Row }) {
   return (
     <tr className="border-t border-line">
-      <td className="py-2 pr-3 text-paper">{service.name}</td>
+      <td className="py-2 pr-3">
+        <span className="flex items-center gap-2 text-paper">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-line bg-ink text-paper">
+            <ServiceIcon name={service.kind} />
+          </span>
+          <span className="min-w-0">{service.name}</span>
+        </span>
+      </td>
       <td className="py-2 pr-3 text-muted">{service.accountName}</td>
       <td className="py-2 pr-3 text-muted">{serviceKindLabel(service.kind)}</td>
       <td className="py-2 pr-3 text-muted">{serviceSummary(service)}</td>
-      <td className="py-2 pr-3 text-muted">{stateLabel(service.state)}</td>
+      <td className="py-2 pr-3">
+        <StateMark state={service.state} />
+      </td>
       <td className="py-2 text-muted">{formatDate(service.createdAt)}</td>
     </tr>
   );

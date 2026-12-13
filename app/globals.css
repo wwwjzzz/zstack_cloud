@@ -53,6 +53,26 @@ body {
   box-shadow: 0 0 0 3px rgba(28, 31, 35, 0.1);
 }
 
+.state-on {
+  color: #2f6b4e;
+  background: #e7f0eb;
+}
+
+.state-off {
+  color: #3d4a57;
+  background: #e8eaed;
+}
+
+.state-busy {
+  color: #7a5420;
+  background: #f3eadc;
+}
+
+.state-bad {
+  color: #8c4038;
+  background: #f6e8e6;
+}
+
 .btn-primary,
 .btn-ghost,
 .btn-danger {

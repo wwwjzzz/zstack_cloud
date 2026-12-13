@@ -41,6 +41,17 @@ export function matchesAdminInventory(
   return true;
 }
 
+export type StateTone = "on" | "off" | "busy" | "bad";
+
+export function stateTone(state: string): StateTone {
+  if (state === "Running" || state === "Active" || state === "Ready") return "on";
+  if (state === "Starting" || state === "Stopping" || state === "Rebooting" || state === "Migrating" || state === "VolumeMigrating") {
+    return "busy";
+  }
+  if (state === "Destroyed" || state === "Expunging" || state === "Unknown") return "bad";
+  return "off";
+}
+
 export function stateLabel(state: string): string {
   return STATES[state] ?? state;
 }

@@ -251,9 +251,13 @@ function createdAtValue(value: string | number | null): number {
 
 function mapVm(vm: VmInventory): VmService | null {
   if (!vm.uuid || !vm.name) return null;
-  const ips = (vm.vmNics ?? [])
-    .map((nic) => nic.ip)
-    .filter((ip): ip is string => Boolean(ip));
+  const nics = (vm.vmNics ?? [])
+    .filter((nic) => nic.l3NetworkUuid)
+    .map((nic) => ({
+      ip: nic.ip ?? "",
+      l3NetworkUuid: nic.l3NetworkUuid as string,
+    }));
+  const ips = nics.map((nic) => nic.ip).filter((ip) => ip.length > 0);
   const volumes = vm.allVolumes ?? [];
   const typed = (type: string) => volumes.filter((volume) => volume.type === type).reduce((sum, volume) => sum + (volume.size ?? 0), 0);
   return {
@@ -270,7 +274,8 @@ function mapVm(vm: VmInventory): VmService | null {
     dataDiskSize: typed("Data"),
     createdAt: vm.createDate ?? null,
     imageUuid: vm.imageUuid ?? null,
-    l3NetworkUuid: vm.vmNics?.[0]?.l3NetworkUuid ?? null,
+    l3NetworkUuid: nics[0]?.l3NetworkUuid ?? null,
+    nics,
   };
 }
 
@@ -784,6 +789,26 @@ export class ZStackClient {
     await this.call("PUT", `/vm-instances/${uuid}/actions`, body);
   }
 
+  async attachNic(uuid: string, l3NetworkUuid: string): Promise<VmService> {
+    assertUuid(uuid, "Сервер");
+    assertUuid(l3NetworkUuid, "Сеть");
+    const service = await this.getService(uuid);
+    if (service.kind !== "vm") {
+      throw new ZStackError("Сетевой адаптер добавляется только виртуальному серверу", 400);
+    }
+    if (service.state !== "Running" && service.state !== "Stopped") {
+      throw new ZStackError("Добавить адаптер можно у работающего или остановленного сервера", 400);
+    }
+    const catalog = await this.listCatalog();
+    const network = catalog.networks.find((item) => item.uuid === l3NetworkUuid);
+    if (!network) throw new ZStackError("Сеть не найдена среди доступных", 400);
+    if ((service.nics ?? []).some((nic) => nic.l3NetworkUuid === l3NetworkUuid)) {
+      throw new ZStackError("На этой сети адаптер уже есть", 400);
+    }
+    await this.call("POST", `/vm-instances/${uuid}/l3-networks/${l3NetworkUuid}`, { params: {} });
+    return this.getService(uuid);
+  }
+
   async resize(uuid: string, input: ServiceResize): Promise<VmService> {
     assertUuid(uuid, "Услуга");
     const service = await this.getService(uuid);
@@ -984,11 +1009,16 @@ export class ZStackClient {
   private async decorateVm(service: VmService): Promise<VmService> {
     const catalog = await this.listCatalog();
     const image = service.imageUuid ? catalog.images.find((item) => item.uuid === service.imageUuid) : undefined;
-    const network = service.l3NetworkUuid ? catalog.networks.find((item) => item.uuid === service.l3NetworkUuid) : undefined;
+    const nics = (service.nics ?? []).map((nic) => ({
+      ...nic,
+      networkName: catalog.networks.find((item) => item.uuid === nic.l3NetworkUuid)?.name ?? nic.networkName ?? null,
+    }));
     return {
       ...service,
+      nics,
       imageName: image?.name ?? null,
-      networkName: network?.name ?? null,
+      networkName: nics[0]?.networkName ?? null,
+      l3NetworkUuid: nics[0]?.l3NetworkUuid ?? service.l3NetworkUuid ?? null,
     };
   }
 

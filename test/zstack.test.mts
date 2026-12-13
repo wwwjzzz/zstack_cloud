@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { startMock } from "../scripts/mock-zstack.mjs";
-import { matchesAdminInventory, matchesServiceFilter } from "../lib/format.ts";
+import { matchesAdminInventory, matchesServiceFilter, stateTone } from "../lib/format.ts";
 import { ZStackClient, ZStackError, normalizeEndpoint, sha512Password } from "../lib/zstack.ts";
 import { DEMO_DOMAIN, DEMO_ENDPOINT } from "../lib/demo-user.ts";
 import { openSession, sealSession } from "../lib/session-crypto.ts";
@@ -52,7 +52,16 @@ test("demo user signs in and creates a virtual machine without ZStack", async ()
   const detail = await client.getService(created.uuid);
   assert.equal(detail.imageName, catalog.images[0].name);
   assert.equal(detail.networkName, catalog.networks[0].name);
-  assert.equal(detail.cpuNum, 2);
+  assert.equal(detail.nics?.length, 1);
+  const publicNet = catalog.networks.find((network) => network.name === "public-net");
+  assert.ok(publicNet);
+  await assert.rejects(() => client.attachNic(created.uuid, resources.l3NetworkUuid), /уже есть/);
+  await assert.rejects(() => client.attachNic(created.uuid, "0".repeat(32)), /Сеть не найдена/);
+  const withNic = await client.attachNic(created.uuid, publicNet.uuid);
+  assert.equal(withNic.nics?.length, 2);
+  assert.equal(withNic.nics?.[1]?.networkName, "public-net");
+  assert.match(withNic.ips[1] ?? "", /^10\.8\.0\./);
+  assert.equal(withNic.cpuNum, 2);
   assert.equal(detail.memorySize, 4 * 1024 ** 3);
   assert.equal(detail.rootDiskSize, 40 * 1024 ** 3);
   assert.equal(detail.dataDiskSize, 0);
@@ -251,6 +260,12 @@ test("admin inventory filters name, owner and kind", () => {
   assert.equal(matchesAdminInventory(web, { name: "", account: "billing", kind: "all" }), false);
   assert.equal(matchesAdminInventory(invoices, { name: "", account: "", kind: "namespace" }), true);
   assert.equal(matchesAdminInventory(data, { name: "lab", account: "lab", kind: "vm" }), false);
+  assert.equal(stateTone("Running"), "on");
+  assert.equal(stateTone("Active"), "on");
+  assert.equal(stateTone("Ready"), "on");
+  assert.equal(stateTone("Stopped"), "off");
+  assert.equal(stateTone("Starting"), "busy");
+  assert.equal(stateTone("Destroyed"), "bad");
 });
 
 test("terraform module describes volume and namespace services", () => {

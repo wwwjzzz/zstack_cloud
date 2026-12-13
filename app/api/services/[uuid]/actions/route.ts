@@ -8,9 +8,22 @@ export async function POST(request: Request, context: Context) {
   const gate = await clientFromSession();
   if (!gate.client) return gate.response;
   const { uuid } = await context.params;
-  const body = (await request.json().catch(() => null)) as ({ action?: unknown } & ServiceResize) | null;
+  const body = (await request.json().catch(() => null)) as
+    | ({ action?: unknown; l3NetworkUuid?: unknown } & ServiceResize)
+    | null;
   if (!body?.action) {
     return NextResponse.json({ error: "Неизвестное действие" }, { status: 400 });
+  }
+  if (body.action === "attach-nic") {
+    if (typeof body.l3NetworkUuid !== "string") {
+      return NextResponse.json({ error: "Укажите сеть" }, { status: 400 });
+    }
+    try {
+      const service = await gate.client.attachNic(uuid, body.l3NetworkUuid);
+      return NextResponse.json({ ok: true, service });
+    } catch (error) {
+      return fail(error);
+    }
   }
   if (body.action === "resize") {
     const { action: _action, ...resize } = body;

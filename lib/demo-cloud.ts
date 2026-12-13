@@ -136,6 +136,13 @@ const networks = [
     state: "Enabled",
     system: false,
   },
+  {
+    uuid: "9".repeat(32),
+    name: "public-net",
+    category: "Public",
+    state: "Enabled",
+    system: false,
+  },
 ];
 
 const clusters = [
@@ -686,6 +693,39 @@ export function handleDemo(
     ];
     persistDemo(state());
     return { status: 200, payload: { inventory: vm } };
+  }
+
+  const nicMatch = pathname.match(/^\/vm-instances\/([0-9a-f]{32})\/l3-networks\/([0-9a-f]{32})$/);
+  if (nicMatch && method === "POST") {
+    const vm = state().vms.get(nicMatch[1]);
+    if (!vm || ownerOf(vm) !== accountUuid) {
+      return { status: 404, payload: { error: { code: "SYS.1001", description: "not found" } } };
+    }
+    if (vm.state !== "Running" && vm.state !== "Stopped") {
+      return {
+        status: 400,
+        payload: { error: { code: "SYS.1001", description: "Добавить адаптер можно у работающего или остановленного сервера" } },
+      };
+    }
+    const network = networks.find((item) => item.uuid === nicMatch[2]);
+    if (!network) {
+      return { status: 400, payload: { error: { code: "SYS.1001", description: "Сеть не найдена среди доступных" } } };
+    }
+    vm.vmNics = vm.vmNics ?? [];
+    if (vm.vmNics.some((nic) => nic.l3NetworkUuid === network.uuid)) {
+      return { status: 400, payload: { error: { code: "SYS.1001", description: "На этой сети адаптер уже есть" } } };
+    }
+    const cloud = state();
+    const octet = cloud.nextIp++;
+    const prefix = network.uuid === networks[1]?.uuid ? "10.8.0" : "10.0.0";
+    const hex = octet.toString(16).padStart(4, "0");
+    vm.vmNics.push({
+      ip: `${prefix}.${octet}`,
+      mac: `fa:16:3e:00:${hex.slice(0, 2)}:${hex.slice(2)}`,
+      l3NetworkUuid: network.uuid,
+    });
+    persistDemo(cloud);
+    return { status: 200, payload: { inventory: vm.vmNics[vm.vmNics.length - 1] } };
   }
 
   const vmMatch = pathname.match(/^\/vm-instances\/([0-9a-f]{32})$/);

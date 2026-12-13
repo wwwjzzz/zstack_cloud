@@ -82,6 +82,12 @@ export type Catalog = {
   quota: ResourceQuota;
 };
 
+export type VmNicInfo = {
+  ip: string;
+  l3NetworkUuid: string;
+  networkName?: string | null;
+};
+
 export type VmService = {
   uuid: string;
   name: string;
@@ -97,6 +103,7 @@ export type VmService = {
   imageName?: string | null;
   networkName?: string | null;
   l3NetworkUuid?: string | null;
+  nics?: VmNicInfo[];
   rootDiskSize?: number;
   dataDiskSize?: number;
   engine?: DbEngine;
