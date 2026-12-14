@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Mono, Manrope } from "next/font/google";
+import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import "./globals.css";
 
-const sans = Manrope({
+const sans = IBM_Plex_Sans({
   subsets: ["latin", "cyrillic"],
-  variable: "--font-manrope",
+  weight: ["400", "500", "600"],
+  variable: "--font-plex-sans",
 });
 
 const mono = IBM_Plex_Mono({
@@ -15,7 +16,7 @@ const mono = IBM_Plex_Mono({
 
 export const metadata: Metadata = {
   title: "Портал услуг ZStack",
-  description: "Развёртывание виртуальных серверов в частном облаке ZStack",
+  description: "Заказ и учёт услуг частного облака ZStack",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -1,0 +1,26 @@
+{
+  "skills": {
+    "anti-ui-slop": {
+      "computedHash": "c16a8b493925981a5390ef47a5509e577ae14b4cb99c2c38ffc8a3b198005574",
+      "source": "uizze.com",
+      "sourceType": "well-known",
+      "sourceUrl": "https://uizze.com",
+      "wellKnownDigest": "sha256:5d14bf92638b66bfe418da9f7bca0b28bee20f6a17571dd94ab3f93204a55465"
+    },
+    "frontend-design": {
+      "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+      "computedHash": "83485963700bcf11d5bf78118facb301676b69d918fee2e45a95e7f1a2840f6c",
+      "skillPath": "skills/frontend-design/SKILL.md",
+      "source": "anthropics/skills",
+      "sourceType": "github"
+    },
+    "ui-design": {
+      "commit": "bb66c42c14385784d196b8b5c833946f082957f0",
+      "computedHash": "47a23ab296c9205db01e23a9e4a476a500425bf49da54878b5f8f2852a44f8a9",
+      "skillPath": "skills/ui-design/SKILL.md",
+      "source": "uxpilot-ai/frontend-design-skill",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

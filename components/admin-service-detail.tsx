@@ -39,7 +39,7 @@ export function AdminServiceDetail({ uuid }: { uuid: string }) {
       {service ? (
         <article className="card mt-4 p-4">
           <div className="flex items-start gap-3">
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-ink text-paper">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded border border-line bg-ink text-paper">
               <ServiceIcon name={service.kind} />
             </span>
             <div className="min-w-0 flex-1">

@@ -73,7 +73,7 @@ export async function readAccountQuotas(): Promise<StoredQuota[]> {
     return result.rows.map((row) => rowToQuota(row as Record<string, unknown>)).filter((row): row is StoredQuota => row !== null);
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("Задайте DATABASE_URL")) throw error;
-    throw new Error("Нет связи с PostgreSQL, где хранятся квоты");
+    return [];
   }
 }
 

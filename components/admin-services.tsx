@@ -153,7 +153,7 @@ function ServiceRow({ service }: { service: Row }) {
     <tr className="border-t border-line">
       <td className="py-2 pr-3">
         <span className="flex items-center gap-2 text-paper">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-line bg-ink text-paper">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded border border-line bg-ink text-paper">
             <ServiceIcon name={service.kind} />
           </span>
           <Link href={`/admin/services/${service.uuid}`} className="min-w-0 hover:underline">

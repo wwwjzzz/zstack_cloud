@@ -115,7 +115,7 @@ export function ServiceList() {
             return (
               <li key={service.uuid} className="card px-4 py-3">
                 <div className="flex items-center gap-3">
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-ink text-paper">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded border border-line bg-ink text-paper">
                     <ServiceIcon name={service.kind} />
                   </span>
                   <Link href={`/services/${service.uuid}`} className="min-w-0 flex-1 truncate text-sm text-paper hover:underline">
@@ -227,7 +227,7 @@ function FilterButton({
       type="button"
       aria-pressed={pressed}
       onClick={onClick}
-      className={`rounded-lg px-3 py-1.5 text-sm ${pressed ? "bg-paper text-white" : "border border-line bg-panel text-muted"}`}
+      className={`rounded px-3 py-1.5 text-sm ${pressed ? "bg-paper text-white" : "border border-line bg-panel text-muted"}`}
     >
       {children}
     </button>

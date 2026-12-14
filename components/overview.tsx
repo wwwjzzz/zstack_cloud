@@ -75,7 +75,7 @@ export function Overview() {
           <ul className="mt-3 grid gap-3">
             {recent.map((service) => (
               <li key={service.uuid} className="card flex items-center gap-3 px-4 py-3">
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line bg-ink text-paper">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded border border-line bg-ink text-paper">
                   <ServiceIcon name={service.kind} />
                 </span>
                 <Link href={`/services/${service.uuid}`} className="min-w-0 flex-1 hover:underline">

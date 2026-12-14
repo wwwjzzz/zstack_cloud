@@ -45,40 +45,50 @@ export function AppFrame({ children }: { children: React.ReactNode }) {
 
   const who = me?.loginMethod === "domain" && me.domain ? `${me.accountName}@${me.domain}` : me?.accountName;
   const links = me?.role === "admin" ? ADMIN_LINKS : USER_LINKS;
+  const home = me?.role === "admin" ? "/admin" : "/";
 
   return (
-    <div className="min-h-full">
-      <header className="sticky top-0 z-10 bg-[#f3f4f5]/90 backdrop-blur">
-        <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-          <Link href={me?.role === "admin" ? "/admin" : "/"} className="text-sm font-semibold tracking-tight text-paper">
+    <div className="min-h-dvh md:grid md:grid-cols-[13.5rem_minmax(0,1fr)]">
+      <aside className="border-b border-line bg-panel md:sticky md:top-0 md:flex md:h-dvh md:flex-col md:border-r md:border-b-0">
+        <div className="flex items-center justify-between gap-3 px-4 py-4">
+          <Link href={home} className="text-base font-semibold tracking-tight text-paper">
             ZStack
           </Link>
-          <nav className="flex flex-wrap gap-1">
-            {links.map((link) => {
-              const active = link.href === "/admin" ? pathname === "/admin" : pathname === link.href;
-              return (
-                <Link
-                  key={link.href}
-                  href={link.href}
-                  aria-current={active ? "page" : undefined}
-                  className={`rounded-md px-3 py-1.5 text-sm ${
-                    active ? "bg-paper text-white" : "text-muted hover:text-paper"
-                  }`}
-                >
-                  {link.label}
-                </Link>
-              );
-            })}
-          </nav>
-          <div className="ml-auto flex min-w-0 items-center gap-3">
-            <p className="truncate text-sm text-muted">{who ?? "…"}</p>
-            <button type="button" onClick={() => void logout()} className="shrink-0 text-sm text-tide hover:text-paper">
-              Выйти
-            </button>
-          </div>
+          <button type="button" onClick={() => void logout()} className="text-sm text-tide md:hidden">
+            Выйти
+          </button>
         </div>
-      </header>
-      <main className="mx-auto w-full max-w-3xl px-4 py-6">{children}</main>
+        <nav className="flex gap-1 overflow-x-auto px-3 pb-3 md:flex-col md:overflow-visible md:px-3 md:pb-0">
+          {links.map((link) => {
+            const active = isCurrent(pathname, link.href);
+            return (
+              <Link
+                key={link.href}
+                href={link.href}
+                aria-current={active ? "page" : undefined}
+                className={`shrink-0 rounded px-3 py-2 text-sm ${
+                  active ? "bg-copper font-semibold text-white" : "text-paper hover:bg-panel-2"
+                }`}
+              >
+                {link.label}
+              </Link>
+            );
+          })}
+        </nav>
+        <div className="mt-auto hidden px-4 py-4 md:block">
+          <p className="truncate text-sm text-paper">{who ?? "…"}</p>
+          <button type="button" onClick={() => void logout()} className="mt-2 text-sm text-tide">
+            Выйти
+          </button>
+        </div>
+      </aside>
+      <main className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8">{children}</main>
     </div>
   );
+}
+
+function isCurrent(pathname: string, href: string): boolean {
+  if (href === "/" || href === "/admin") return pathname === href;
+  if (href === "/catalog") return pathname.startsWith("/catalog") || pathname.startsWith("/deploy");
+  return pathname === href || pathname.startsWith(`${href}/`);
 }
