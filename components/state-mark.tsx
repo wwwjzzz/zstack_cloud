@@ -2,7 +2,7 @@ import { stateLabel, stateTone } from "@/lib/format";
 
 export function StateMark({ state }: { state: string }) {
   return (
-    <span className={`state-${stateTone(state)} inline-flex items-center gap-1.5 rounded px-2 py-1`}>
+    <span className={`state-${stateTone(state)} inline-flex items-center gap-1.5 rounded-xl px-2 py-1`}>
       <StateIcon state={state} />
       {stateLabel(state)}
     </span>

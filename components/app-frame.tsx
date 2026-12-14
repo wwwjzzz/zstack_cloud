@@ -66,7 +66,7 @@ export function AppFrame({ children }: { children: React.ReactNode }) {
                 key={link.href}
                 href={link.href}
                 aria-current={active ? "page" : undefined}
-                className={`shrink-0 rounded px-3 py-2 text-sm ${
+                className={`shrink-0 rounded-xl px-3 py-2 text-sm ${
                   active ? "bg-copper font-semibold text-white" : "text-paper hover:bg-panel-2"
                 }`}
               >

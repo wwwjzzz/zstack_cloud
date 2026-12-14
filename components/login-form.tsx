@@ -80,12 +80,12 @@ export function LoginForm() {
 
   return (
     <form onSubmit={(event) => void onSubmit(event)} className="grid gap-3">
-      <div role="radiogroup" aria-label="Способ входа" className="grid grid-cols-2 gap-1 rounded border border-line p-1">
+      <div role="radiogroup" aria-label="Способ входа" className="grid grid-cols-2 gap-1 rounded-xl border border-line p-1">
         <button
           type="button"
           role="radio"
           aria-checked={method === "account"}
-          className={`rounded px-2 py-1.5 text-center text-sm leading-tight ${
+          className={`rounded-xl px-2 py-1.5 text-center text-sm leading-tight ${
             method === "account" ? "bg-copper font-semibold text-white" : "text-muted"
           }`}
           onClick={() => setMethod("account")}
@@ -96,7 +96,7 @@ export function LoginForm() {
           type="button"
           role="radio"
           aria-checked={method === "domain"}
-          className={`rounded px-2 py-1.5 text-center text-sm leading-tight ${
+          className={`rounded-xl px-2 py-1.5 text-center text-sm leading-tight ${
             method === "domain" ? "bg-copper font-semibold text-white" : "text-muted"
           }`}
           onClick={() => setMethod("domain")}

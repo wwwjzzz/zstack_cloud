@@ -23,7 +23,7 @@ export function Catalog() {
               href={service.href}
               className="card flex h-full items-start gap-3 p-4 transition-colors hover:border-paper"
             >
-              <span className="flex size-10 shrink-0 items-center justify-center rounded border border-line bg-ink text-paper">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-line bg-ink text-paper">
                 <ServiceIcon name={service.name} />
               </span>
               <span className="min-w-0">
